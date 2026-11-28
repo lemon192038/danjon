@@ -78,6 +78,10 @@ try {
   let sentIn = 0, sentAll = 0; page.on('websocket', w => w.on('framesent', f => { sentAll++; if (String(f.payload).startsWith('{"t":"in"')) sentIn++; }));
   await page.goto(BASE + '/'); await page.waitForSelector('#lf', { timeout: 15000 }); ok('login screen shown', true);
   await page.screenshot({ path: path.join(ROOT, 'test/cf/shot-login.png') });
+  // a Cloudflare error page (HTML, e.g. error 1027 when the daily quota is used up) must show a readable message
+  await page.route('**/api/login', r => r.fulfill({ status: 429, contentType: 'text/html', body: '<html>error code: 1027</html>' }));
+  await page.fill('#lu', 'legacyhero'); await page.fill('#lp', 'old-pass!'); await page.click('#lf button[type=submit]'); await wait(500);
+  ok('quota/HTML error is shown on the login screen', /利用上限/.test(await page.textContent('#lf .msg')), (await page.textContent('#lf .msg')).slice(0, 40)); await page.unroute('**/api/login');
   await page.fill('#lu', 'legacyhero'); await page.fill('#lp', 'old-pass!'); await page.click('#lf button[type=submit]');
   await page.waitForSelector('.cslot[data-id]', { timeout: 10000 }); ok('character select lists the existing character', (await page.textContent('.clist')).includes('古参勇者'));
   await page.click('.cslot[data-id]'); await wait(2500);
@@ -116,7 +120,7 @@ try {
   ok('new account + character saved', newbie && newbie.chars.length === 1 && dump.aef_chars.some(r => r.id === newbie.chars[0]));
   ok('world state saved', !!dump.aef_world.find(r => r.id === 'main')?.data);
   ok('idle pause after everyone left', /\[world\] paused/.test(devLog) && /saved before pause: ok/.test(devLog));
-  ok('no page errors', perr.length === 0, perr.slice(0, 3).join(' | '));
+  const realErr = perr.filter(e => !/status of 429/.test(e)); ok('no page errors (besides the simulated 429)', realErr.length === 0, realErr.slice(0, 3).join(' | '));
 
   // ---------- restart of the Durable Object: data reloads from "Supabase" and the old token still works
   await stopDev(); await startDev();

@@ -1,0 +1,29 @@
+# Verification Worker "danjon-test" (NOT the production Worker "danjon").
+# Never has Supabase Secrets: TEST_MODE keeps all game data in the Durable Object's memory, so real players'
+# data cannot be read or changed. Deploy only with: npx wrangler@4.169.0 deploy -c wrangler.test.toml
+name = "danjon-test"
+main = "cf/worker.js"
+compatibility_date = "2025-09-01"
+compatibility_flags = ["nodejs_compat"]
+workers_dev = true
+
+[build]
+command = "node tools/build-data.mjs && node tools/build-cf-assets.mjs"
+
+[assets]
+directory = "dist"
+binding = "ASSETS"
+not_found_handling = "none"
+
+[vars]
+TEST_MODE = "1"
+
+[durable_objects]
+bindings = [{ name = "WORLD", class_name = "WorldDO" }]
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["WorldDO"]
+
+[observability]
+enabled = true

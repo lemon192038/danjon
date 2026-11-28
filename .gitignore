@@ -7,3 +7,4 @@ dist/
 .dev.vars*
 .wrangler/
 test/cf/*.png
+cf-verify-result.json

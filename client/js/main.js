@@ -23,7 +23,8 @@ function applySettings() { setVolume(settings.sfx); if (renderer) Object.assign(
 function screen(html) { $('#screen').innerHTML = html; $('#screen').style.display = html ? 'flex' : 'none'; }
 async function boot() {
   screen(`<div class="title"><h1>ABYSS<span>:</span> ETERNAL FRONTIER</h1><p class="sub">2D トップダウン オンライン探索アクションRPG</p><div class="loading">世界を構築中…</div></div>`);
-  await loadCore();
+  try { await loadCore(); }
+  catch (e) { screen(`<div class="title"><h1>ABYSS<span>:</span> ETERNAL FRONTIER</h1><div class="card"><p>ゲームデータを読み込めませんでした。</p><p class="hint">${String(e?.message || e).replace(/[<>&]/g, '')}</p><button class="primary" onclick="location.reload()">再読み込み</button></div></div>`); return; }
   const tok = (() => { try { return localStorage.getItem('aef_token'); } catch { return null; } })();
   loginScreen(); if (tok) connect(tok);
 }
@@ -107,7 +108,13 @@ function playSfx(f, myId) { const me = state.ents.get(myId); const wvOf = id => 
 net.on('note', m => ui?.note(m));
 net.on('toast', m => ui?.toast(m.v, m.cls));
 net.on('open', () => {});
-net.on('closed', () => { if (ui) ui.toast('サーバーとの接続が切れました。再接続中…', 'err'); });
+net.on('closed', () => { if (ui && net.fails === 0) ui.toast('サーバーとの接続が切れました。再接続中…', 'err'); });
+net.on('retry', m => { if (m.n >= 2 && ui) ui.toast(`再接続できません。${Math.round(m.ms / 1000)}秒後に再試行します（${m.n}回目）`, 'err'); });
+net.on('giveup', () => { // stop retrying (saves the server's daily request allowance); the player decides when to try again
+  screen(`<div class="title"><h1>ABYSS<span>:</span> ETERNAL FRONTIER</h1><div class="card"><p>サーバーに接続できません。</p><p class="hint">サーバーの再起動中か、本日のサーバー利用上限に達した可能性があります（上限は毎日 日本時間 9:00 にリセットされます）。</p><div class="row"><button class="primary" id="rcn">再接続する</button><button class="ghost" id="rlogin">ログイン画面へ</button></div></div></div>`);
+  $('#rcn').onclick = () => { screen(''); if (!state.playingId) screen('<div class="title"><div class="loading">接続中…</div></div>'); net.retry(); };
+  $('#rlogin').onclick = () => { net.stop = true; state.playingId = null; loginScreen(); };
+});
 
 function startGame() {
   $('#game').style.display = 'block';

@@ -62,3 +62,26 @@ Cloudflare の Git 連携（Workers Builds）を使う場合: ビルドコマン
 2. Render のサービスを Resume。起動時に Supabase の最新データ（Cloudflare 側で保存された分を含む）を読み込む。
 3. 必要なら Cloudflare の Worker を前の版へ戻す: `npx wrangler@4.169.0 rollback <version-id>`。
 4. 2つのサーバーが同時に書き込みモードで動く状態は作らない（データが巻き戻るため）。
+
+## 無料枠・CPU 制限の検証（検証用 Worker「danjon-test」）
+本番 Worker「danjon」とは別の Worker で行う。`wrangler.test.toml` は `TEST_MODE=1` で、Supabase の Secrets を一切使わず、データは Durable Object のメモリ上だけに置く（本番データ・本物のプレイヤーデータには触れない。再起動で消える）。
+
+```bash
+npx wrangler@4.169.0 deploy -c wrangler.test.toml
+```
+```bash
+node test/cf/verify-test-worker.mjs https://danjon-test.<サブドメイン>.workers.dev 10 10 --tail
+```
+- TEST_MODE でない Worker（本番 danjon）に対しては実行を拒否する。
+- 確認内容: Durable Object の CPU 上限（1回の呼び出しで約0/25/100/1,000/10,000/32,500ms の CPU を使う）、World 初期化と scrypt（新規登録・ログイン）の CPU（`--tail` で Cloudflare が測った呼び出しごとの CPU 時間を表示）、10人×10分の通信量（受信/送信・圧縮後）とリクエスト消費量（1時間あたり・10万件に達するまでの時間）、無料枠超過時の表示（Worker 内で超過を模擬。実際の枠は消費しない）。
+- 結果は `cf-verify-result.json`（git 管理外）に保存。
+- 実際に1日の無料枠を使い切る試験は行わない（無料枠はアカウント全体で共有のため、本番 danjon も同日中止まる）。
+- 終わったら削除: `npx wrangler@4.169.0 delete --name danjon-test`
+
+## 無料枠超過時の挙動（実装済み）
+| 状況 | プレイヤーに見えるもの |
+|---|---|
+| Worker の1日10万件超過（Cloudflare の Error 1027） | 画面は表示される（静的ファイルは無料・無制限）。ログイン時「本日のサーバー利用上限に達しました…日本時間 9:00 にリセット」 |
+| Durable Object の枠超過・障害 | Worker が JSON の 429/503 を返し、同じ内容の日本語メッセージ |
+| 接続中に切断 | 2秒→4秒→8秒→16秒→32秒→以後60秒間隔で再接続（ゆらぎ付き）。12回（約8分）失敗したら自動再接続をやめ、「再接続する」ボタンを表示 |
+| ゲームデータが読めない | タイトル画面に原因と「再読み込み」ボタン（背景だけの画面にならない） |

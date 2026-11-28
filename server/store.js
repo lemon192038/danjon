@@ -7,7 +7,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 
-const cfg = { url: '', key: '', dir: '', readOnly: false, file: true, onToken: null };
+const cfg = { url: '', key: '', dir: '', readOnly: false, file: true, memory: false, onToken: null };
+export const memoryRows = new Map(); // memory backend (test Worker only): table:id → data; nothing leaves the process
 const safe = s => String(s).toLowerCase().replace(/[^a-z0-9_\-]/g, '');
 const hashPw = (pw, salt) => crypto.scryptSync(pw, salt, 32).toString('hex'); // unchanged: existing hashes must keep verifying
 const tokens = new Map();
@@ -54,7 +55,8 @@ const supabaseBackend = {
     if (!r.ok) throw new Error(`Supabase write ${table} (${items.length}): ${r.status} ${await r.text()}`);
   },
 };
-const backend = () => (cfg.url && cfg.key ? supabaseBackend : fileBackend);
+const memoryBackend = { async load() {}, async writeMany(table, items) { for (const { id, data } of items) memoryRows.set(table + ':' + id, data); } };
+const backend = () => (cfg.memory ? memoryBackend : cfg.url && cfg.key ? supabaseBackend : fileBackend);
 
 // ---------- write-behind queue (coalesces repeated saves of the same record; failed writes are retried with backoff)
 const pending = new Map(); let flushing = null, failures = 0, retryAt = 0;
@@ -78,12 +80,12 @@ function flush(force = false) {
 const timer = setInterval(() => { flush(); }, 2000); timer?.unref?.();
 
 export const store = {
-  get backend() { return cfg.url && cfg.key ? 'supabase' : 'file'; },
-  // opts: { url, key, dir, readOnly, file:false (refuse the file backend), onToken(token, accountId) }
+  get backend() { return cfg.memory ? 'memory' : cfg.url && cfg.key ? 'supabase' : 'file'; },
+  // opts: { url, key, dir, readOnly, file:false (refuse the file backend), memory:true (test only), onToken(token, accountId) }
   configure(opts = {}) { Object.assign(cfg, opts); cfg.url = (cfg.url || '').replace(/\/$/, ''); },
   async init() {
     if (ready) return;
-    if (!cfg.url && !cfg.key && !cfg.dir) this.configure({ url: process.env.SUPABASE_URL || '', key: process.env.SUPABASE_SERVICE_ROLE_KEY || '', dir: process.env.DATA_DIR || path.resolve('saves') });
+    if (!cfg.url && !cfg.key && !cfg.dir && !cfg.memory) this.configure({ url: process.env.SUPABASE_URL || '', key: process.env.SUPABASE_SERVICE_ROLE_KEY || '', dir: process.env.DATA_DIR || path.resolve('saves') });
     if (this.backend === 'file' && !cfg.file) throw new Error('Supabase is not configured (SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY)');
     await backend().load(); ready = true;
     console.log(`[store] ${this.backend}${cfg.readOnly ? ' (read-only)' : ''}: ${cache.accounts.size} accounts, ${cache.chars.size} characters`);

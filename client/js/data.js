@@ -7,7 +7,7 @@ import { MACHINA_DUNGEON, MACHINA_BOSSES } from '/shared/data/machina.js';
 import { EXPLORE_DUNGEONS } from '/shared/data/explore.js';
 import { SILVER_KNIFE, SKILLS as CHRONO_SKILLS } from '/shared/data/chrono.js';
 export const D = { index: null, jobs: null, jobMap: new Map(), levelSkills: null, content: null, types: new Map(), skills: new Map(), weapons: new Map(), dungeons: {} };
-const J = p => fetch(p).then(r => r.json());
+const J = p => fetch(p).then(r => { if (!r.ok || !(r.headers.get('content-type') || '').includes('json')) throw new Error(`${p} を取得できません（${r.status}）`); return r.json(); });
 export async function loadCore() {
   const [index, jobs, ls, content, spells] = await Promise.all([J('/shared/gen/index.json'), J('/shared/gen/jobs.json'), J('/shared/gen/levelSkills.json'), J('/shared/gen/content.json'), J('/shared/gen/spells.json')]);
   Object.assign(D, { index, jobs, levelSkills: ls, content });
