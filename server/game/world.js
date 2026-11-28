@@ -55,10 +55,9 @@ export class World {
     this.npcs = new NpcManager(this, store.worldState()); this.econ = new Econ(this, store.worldState()?.econ); this.home = { decorate: (z, ch) => this.econ.decorate(z, ch) };
     this.story = new StoryNpcs(this); this.society = new Society(this); this.grand = new Grand(this); this.pvp = new Pvp(this); this.society.place(this.zones);
     this.last = Date.now();
-    setInterval(() => this.step(), TICK_MS);
-    setInterval(() => this.npcs.abstractTick(), 1000);
-    setInterval(() => this.saveAll(), 30000);
+    this.timers = [setInterval(() => this.step(), TICK_MS), setInterval(() => this.npcs.abstractTick(), 1000), setInterval(() => this.saveAll(), 30000)];
   }
+  stop() { for (const t of this.timers || []) clearInterval(t); this.timers = []; }
   step() {
     const now = Date.now(); let dt = now - this.last; this.last = now; dt = Math.min(dt, 100);
     this.tick++;

@@ -10,7 +10,11 @@
     "start": "node server/index.js",
     "dev": "node --watch server/index.js",
     "test": "node tools/validate-data.mjs && node --test test/*.test.mjs",
-    "prestart": "node tools/build-data.mjs --if-missing"
+    "prestart": "node tools/build-data.mjs --if-missing",
+    "cf:build": "node tools/build-data.mjs && node tools/build-cf-assets.mjs",
+    "cf:dev": "npx wrangler@4.169.0 dev",
+    "cf:test": "WRANGLER_BIN=\"npx wrangler@4.169.0\" node test/cf/e2e.mjs",
+    "cf:deploy": "npx wrangler@4.169.0 deploy"
   },
   "engines": {
     "node": ">=20"

@@ -7,6 +7,7 @@ import { WebSocketServer } from 'ws';
 import { store } from './store.js';
 import { World } from './game/world.js';
 import { DATA } from './data.js';
+import { newConn, onMessage, onClose } from './protocol.js';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const app = express();
@@ -28,15 +29,10 @@ const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 8192 });
 setInterval(() => { for (const ws of wss.clients) { if (ws.alive === false) { ws.terminate(); continue; } ws.alive = false; try { ws.ping(); } catch {} } }, 25000);
 wss.on('connection', ws => {
   ws.alive = true; ws.on('pong', () => { ws.alive = true; });
-  let s = null; let count = 0, windowStart = Date.now();
-  ws.on('message', raw => {
-    const now = Date.now(); if (now - windowStart > 1000) { count = 0; windowStart = now; } if (++count > 80) return; // flood guard
-    let m; try { m = JSON.parse(raw); } catch { return; }
-    if (!s) { if (m.t === 'auth') { const acc = store.auth(m.token); if (!acc) return ws.send(JSON.stringify({ t: 'authfail' })); s = world.attach(ws, acc); ws.send(JSON.stringify({ t: 'authok', account: acc })); } return; }
-    try { world.handle(s, m); } catch (e) { console.error('handle', m.t, m.op || '', m.do || m.act || '', s.actor?.zone?.id || '', s.actor?.wt?.id || '', e?.stack || e); }
-  });
-  ws.on('close', () => { if (s) world.detach(s); });
+  const conn = newConn(ws);
+  ws.on('message', raw => onMessage(conn, raw, { world, store }));
+  ws.on('close', () => onClose(conn, { world }));
 });
 const PORT = process.env.PORT || 3000;
 server.listen(PORT, () => console.log(`ABYSS : ETERNAL FRONTIER server on :${PORT}`));
-process.on('SIGTERM', async () => { world.saveAll(); await store.flush(); process.exit(0); });
+process.on('SIGTERM', async () => { world.saveAll(); await store.drain(); process.exit(0); });

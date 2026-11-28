@@ -159,8 +159,23 @@ function sendInput() {
   const mv = input.move(); const blocked = ui.modalOpen || ui.chatOpen; const atk = !blocked && (input.mouse.l || input.touch.atk); const spc = !blocked && (input.mouse.r || input.touch.spc || input.keys.has('shift')); const moveSpecial = spc && ['dashStrike', 'vault', 'guardCharge', 'leap', 'roll', 'pounce', 'wings'].includes(WT_BY_ID[state.self?.d.wt]?.special.type); const a = moveSpecial && !usesMouse() ? stickAim() : aimPoint(atk || spc);
   if (!blocked) { if (mv.x || mv.y) ui.tut?.event('move'); if (atk) ui.tut?.event('attack'); if (spc) ui.tut?.event('special'); }
   state.input = { mx: blocked ? 0 : mv.x, my: blocked ? 0 : mv.y };
-  net.send({ t: 'in', mx: state.input.mx, my: state.input.my, ax: Math.round(a.x), ay: Math.round(a.y), atk, spc, au: usesMouse() ? 0 : 1 });
+  const m = { t: 'in', mx: state.input.mx, my: state.input.my, ax: Math.round(a.x), ay: Math.round(a.y), atk, spc, au: usesMouse() ? 0 : 1 };
+  if (inputDue(m)) net.send(m);
 }
+// The server keeps the last input until a new one arrives, so only changes need sending (checked on the same 50ms grid):
+// buttons/start/stop and clear direction changes at once, small stick drift and aim at most 10/s (attacking) or 4/s, and a full resend every second.
+let lastIn = null, lastInAt = 0;
+function inputDue(m) {
+  const now = performance.now(), p = lastIn, since = now - lastInAt;
+  if (!p) { lastIn = m; lastInAt = now; return true; }
+  const btn = p.atk !== m.atk || p.spc !== m.spc || p.au !== m.au || !(m.mx || m.my) !== !(p.mx || p.my); // start/stop and buttons: immediately
+  const dm = Math.abs(m.mx - p.mx) + Math.abs(m.my - p.my); // direction changes (keys are exact; analog sticks drift a little)
+  const aim = Math.hypot(m.ax - p.ax, m.ay - p.ay), acting = m.atk || m.spc;
+  const due = btn || since >= 1000 || (dm > 0.08 && since >= 50 && (dm > 0.3 || since >= 100)) || (dm > 0 && since >= 250) || (acting ? aim >= 2 && since >= 100 : aim >= 4 && since >= 250);
+  if (!due) return false;
+  lastIn = m; lastInAt = now; return true;
+}
+net.on('open', () => { lastIn = null; });
 function predict(dt) {
   const me = state.me, sv = state.meServer, z = state.zone; if (!sv || !state.self) return;
   const moving = Math.hypot(state.input.mx || 0, state.input.my || 0) > 0.05;

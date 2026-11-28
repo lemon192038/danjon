@@ -4,8 +4,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WEAPON_TYPES, WT_BY_ID } from '../shared/data/weaponTypes.js';
 
-const GEN = path.join(path.dirname(fileURLToPath(import.meta.url)), '../shared/gen');
-const J = f => JSON.parse(fs.readFileSync(path.join(GEN, f), 'utf8'));
+// Generated JSON comes from shared/gen on disk (Node), or — on Cloudflare — from a map the Durable Object
+// fills from static assets before importing the game (globalThis.__AEF_GEN__, keyed by path under shared/gen).
+const J = f => { const pre = globalThis.__AEF_GEN__; if (pre) { if (!(f in pre)) throw new Error('missing generated data: ' + f); return pre[f]; } return JSON.parse(fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), '../shared/gen', f), 'utf8')); };
 import { SPECIAL_DUNGEONS, EVENT_BOSSES } from '../shared/data/bigevents.js';
 import { SEALED, SEALED_BOSSES } from '../shared/data/library.js';
 import { CITY_DUNGEONS, CITY_BOSSES } from '../shared/data/cityevents.js';

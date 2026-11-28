@@ -3,3 +3,7 @@ saves/
 *.log
 .env
 shared/gen/
+dist/
+.dev.vars*
+.wrangler/
+test/cf/*.png

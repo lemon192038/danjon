@@ -1,0 +1,84 @@
+// The single Durable Object that runs the authoritative World (79 zones, 20 Hz tick, all players, WebSockets).
+// It reuses the Node server modules unchanged: generated data is fetched from static assets first, then the game
+// modules are imported, the store is pointed at Supabase (Secrets), and REST/WebSocket requests are served.
+import { DurableObject } from 'cloudflare:workers';
+import { WEAPON_TYPES } from '../shared/data/weaponTypes.js';
+import { newConn, onMessage, onClose } from '../server/protocol.js';
+
+const GEN_FILES = [...WEAPON_TYPES.map(wt => `types/${wt.id}.json`), 'jobs.json', 'levelSkills.json', 'spells.json', 'content.json'];
+const TOKEN_TTL = 30 * 86400000; // persisted login tokens (Node kept them in memory until restart)
+const IDLE_PAUSE_MS = 60000; // nobody connected for this long → save everything and stop the tick until someone returns
+const tooMany = () => Response.json({ error: 'しばらく待ってから再試行してください' }, { status: 429 });
+let mods = null; // module-level: imported once per isolate
+
+export class WorldDO extends DurableObject {
+  constructor(ctx, env) { super(ctx, env); this.world = null; this.conns = new Set(); this.lim = new Map(); this.idleTimer = null; this.booting = null; }
+
+  // ---------- boot
+  boot() { return (this.booting ||= this.doBoot().catch(e => { this.booting = null; throw e; })); }
+  async doBoot() {
+    const env = this.env, local = env.LOCAL_DEV === '1';
+    // development-only switches can never be enabled on the deployed Worker (LOCAL_DEV is only set in .dev.vars)
+    process.env.DEV_TOOLS = local && env.DEV_TOOLS === '1' ? '1' : '';
+    process.env.DEV_START_GOLD = local && env.DEV_START_GOLD ? String(env.DEV_START_GOLD) : '';
+    if (!process.env.DEV_START_GOLD) delete process.env.DEV_START_GOLD;
+    if (!mods) {
+      const gen = {};
+      for (let i = 0; i < GEN_FILES.length; i += 12) await Promise.all(GEN_FILES.slice(i, i + 12).map(async f => {
+        const r = await env.ASSETS.fetch(new Request('https://assets.local/shared/gen/' + f));
+        if (!r.ok) throw new Error(`asset shared/gen/${f}: ${r.status} (was tools/build-data.mjs run during the build?)`);
+        gen[f] = await r.json();
+      }));
+      globalThis.__AEF_GEN__ = gen;
+      try {
+        const [{ store }, { World }, { DATA }] = await Promise.all([import('../server/store.js'), import('../server/game/world.js'), import('../server/data.js')]);
+        mods = { store, World, DATA };
+      } finally { delete globalThis.__AEF_GEN__; }
+    }
+    const { store } = mods;
+    store.configure({ url: env.SUPABASE_URL || '', key: env.SUPABASE_SERVICE_ROLE_KEY || '', readOnly: env.STORE_READONLY === '1', file: false,
+      onToken: (t, acc) => { this.ctx.storage.put('tok:' + t, { acc, at: Date.now() }).catch(e => console.error('[token]', e?.message)); } });
+    await store.init(); // throws (→ 503, retried on the next request) if Supabase is missing or unreachable: never runs on an empty cache
+    const now = Date.now(), keep = [], old = [];
+    for (const [k, v] of await this.ctx.storage.list({ prefix: 'tok:' })) (now - v.at < TOKEN_TTL ? keep.push([k.slice(4), v.acc]) : old.push(k));
+    store.restoreTokens(keep); if (old.length) await this.ctx.storage.delete(old.slice(0, 128));
+  }
+  ensureWorld() { if (!this.world) { this.world = new mods.World(); console.log(`[world] started: ${this.world.zones.size} zones`); } return this.world; }
+
+  // ---------- requests
+  async fetch(req) {
+    try { await this.boot(); } catch (e) { console.error('[boot]', e?.stack || e); return Response.json({ error: 'サーバーを起動できませんでした。しばらくしてから再試行してください' }, { status: 503 }); }
+    const url = new URL(req.url), { store, DATA } = mods;
+    if (url.pathname === '/ws') {
+      if (req.headers.get('Upgrade') !== 'websocket') return new Response('expected websocket', { status: 426 });
+      return this.accept();
+    }
+    if (url.pathname === '/api/stats' && req.method === 'GET') { const w = this.world; return Response.json({ weapons: DATA.weapons.size, skills: DATA.skills.size, jobs: DATA.jobs.size, dungeons: DATA.dungeons.size, online: w ? w.sessions.size : 0, npcs: w ? w.npcs.list.length : 0 }); }
+    if ((url.pathname === '/api/register' || url.pathname === '/api/login') && req.method === 'POST') {
+      if (this.limited(req.headers.get('CF-Connecting-IP') || 'local')) return tooMany();
+      const text = await req.text(); if (text.length > 16384) return Response.json({ error: 'too large' }, { status: 413 });
+      let b = {}; try { b = JSON.parse(text || '{}') || {}; } catch {}
+      return Response.json(url.pathname === '/api/register' ? store.register(b.user, b.pass) : store.login(b.user, b.pass));
+    }
+    return new Response('not found', { status: 404 });
+  }
+  limited(ip) { const n = Date.now(); const e = this.lim.get(ip) || { n: 0, t: n }; if (n - e.t > 60000) { e.n = 0; e.t = n; } e.n++; this.lim.set(ip, e); if (this.lim.size > 5000) this.lim.clear(); return e.n > 30; }
+
+  accept() {
+    const [client, server] = Object.values(new WebSocketPair()); server.accept();
+    const world = this.ensureWorld(), store = mods.store;
+    clearTimeout(this.idleTimer); this.idleTimer = null;
+    // the game code only needs send/close/readyState/bufferedAmount (same surface as the `ws` package)
+    const ws = { readyState: 1, bufferedAmount: 0, send: d => { if (ws.readyState !== 1) return; if (typeof d === 'string' && d.length > 1048576) return; try { server.send(d); } catch { ws.readyState = 3; } }, close: () => { ws.readyState = 2; try { server.close(1000, 'bye'); } catch {} } };
+    const conn = newConn(ws); this.conns.add(conn);
+    server.addEventListener('message', ev => { if (typeof ev.data === 'string' && ev.data.length > 8192) return; onMessage(conn, ev.data, { world, store }); });
+    const closed = () => { if (!this.conns.has(conn)) return; this.conns.delete(conn); ws.readyState = 3; onClose(conn, { world }); this.ctx.waitUntil(store.flush(true)); if (!this.conns.size) this.scheduleIdle(); };
+    server.addEventListener('close', closed); server.addEventListener('error', closed);
+    return new Response(null, { status: 101, webSocket: client });
+  }
+  scheduleIdle() {
+    clearTimeout(this.idleTimer);
+    const ms = this.env.LOCAL_DEV === '1' && +this.env.IDLE_PAUSE_MS > 0 ? +this.env.IDLE_PAUSE_MS : IDLE_PAUSE_MS; // shorter only in local tests
+    this.idleTimer = setTimeout(async () => { this.idleTimer = null; if (this.conns.size || !this.world) return; const w = this.world; this.world = null; w.saveAll(); w.stop(); console.log('[world] paused (nobody online)'); const ok = await mods.store.drain(); console.log('[world] saved before pause:', ok ? 'ok' : 'pending writes remain (retrying)'); }, ms);
+  }
+}

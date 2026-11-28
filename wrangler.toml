@@ -1,0 +1,25 @@
+# Cloudflare Workers config for ABYSS : ETERNAL FRONTIER (Worker "danjon").
+# Secrets (never in this file / git):  wrangler secret put SUPABASE_URL ; wrangler secret put SUPABASE_SERVICE_ROLE_KEY
+name = "danjon"
+main = "cf/worker.js"
+compatibility_date = "2025-09-01"
+compatibility_flags = ["nodejs_compat"]
+
+[build]
+command = "node tools/build-data.mjs && node tools/build-cf-assets.mjs"
+watch_dir = ["client", "shared/data"]
+
+[assets]
+directory = "dist"
+binding = "ASSETS"
+not_found_handling = "none"   # never answer /api or /ws with index.html; missing files are real 404s
+
+[durable_objects]
+bindings = [{ name = "WORLD", class_name = "WorldDO" }]
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["WorldDO"]   # SQLite-backed: the only Durable Object kind on the Free plan
+
+[observability]
+enabled = true
