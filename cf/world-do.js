@@ -11,12 +11,15 @@ const TOKEN_TTL = 30 * 86400000; // persisted login tokens (Node kept them in me
 const IDLE_PAUSE_MS = 60000; // nobody connected for this long → save everything and stop the tick until someone returns
 const tooMany = () => Response.json({ error: 'しばらく待ってから再試行してください' }, { status: 429 });
 let mods = null; // module-level: imported once per isolate
+// boot diagnostics (shown by the test Worker). genDataFetches counts ONLY the env.ASSETS.fetch() calls that load generated
+// data (manifest + parts); it does not include Supabase requests or anything else.
+const bootInfo = { attempts: 0, genDataFetches: 0, parts: 0, files: 0, ok: false, error: null };
 
 export class WorldDO extends DurableObject {
   constructor(ctx, env) { super(ctx, env); this.world = null; this.conns = new Set(); this.lim = new Map(); this.idleTimer = null; this.booting = null; this.stats = newStats(); }
 
   // ---------- boot
-  boot() { return (this.booting ||= this.doBoot().catch(e => { this.booting = null; throw e; })); }
+  boot() { return (this.booting ||= (bootInfo.attempts++, this.doBoot().then(() => { bootInfo.ok = true; bootInfo.error = null; }, e => { this.booting = null; bootInfo.error = String(e?.message || e).slice(0, 500); throw e; }))); }
   async doBoot() {
     const env = this.env, local = env.LOCAL_DEV === '1';
     // development-only switches can never be enabled on the deployed Worker (LOCAL_DEV is only set in .dev.vars)
@@ -24,12 +27,14 @@ export class WorldDO extends DurableObject {
     process.env.DEV_START_GOLD = local && env.DEV_START_GOLD ? String(env.DEV_START_GOLD) : '';
     if (!process.env.DEV_START_GOLD) delete process.env.DEV_START_GOLD;
     if (!mods) {
-      const gen = {};
-      for (let i = 0; i < GEN_FILES.length; i += 12) await Promise.all(GEN_FILES.slice(i, i + 12).map(async f => {
-        const r = await env.ASSETS.fetch(new Request('https://assets.local/shared/gen/' + f));
-        if (!r.ok) throw new Error(`asset shared/gen/${f}: ${r.status} (was tools/build-data.mjs run during the build?)`);
-        gen[f] = await r.json();
-      }));
+      // generated data comes packed in a few parts (tools/build-cf-assets.mjs): 1 + parts subrequests instead of one per file.
+      // Parts are fetched one after another so only one part's JSON text is held at a time.
+      bootInfo.genDataFetches = 0; // counted per load attempt
+      const asset = async f => { bootInfo.genDataFetches++; const r = await env.ASSETS.fetch(new Request('https://assets.local/shared/gen/server/' + f)); if (!r.ok) throw new Error(`asset shared/gen/server/${f}: ${r.status} (was tools/build-cf-assets.mjs run during the build?)`); return r.json(); };
+      const manifest = await asset('manifest.json'), gen = {};
+      for (const p of manifest.parts) { const part = await asset(p.file); for (const f of p.files) { if (!Object.hasOwn(part, f)) throw new Error(`generated data ${f} missing from ${p.file}`); gen[f] = part[f]; } }
+      const missing = GEN_FILES.filter(f => !(f in gen)); if (missing.length) throw new Error(`generated data missing: ${missing.slice(0, 5).join(', ')}${missing.length > 5 ? ` (+${missing.length - 5})` : ''}`);
+      bootInfo.parts = manifest.parts.length; bootInfo.files = Object.keys(gen).length;
       globalThis.__AEF_GEN__ = gen;
       try {
         const [{ store }, { World }, { DATA }] = await Promise.all([import('../server/store.js'), import('../server/game/world.js'), import('../server/data.js')]);
@@ -50,7 +55,7 @@ export class WorldDO extends DurableObject {
 
   // ---------- requests
   async fetch(req) {
-    try { await this.boot(); } catch (e) { console.error('[boot]', e?.stack || e); return Response.json({ error: 'サーバーを起動できませんでした。しばらくしてから再試行してください' }, { status: 503 }); }
+    try { await this.boot(); } catch (e) { console.error('[boot]', e?.stack || e); return Response.json({ error: 'サーバーを起動できませんでした。しばらくしてから再試行してください', ...(this.env.TEST_MODE === '1' ? { boot: bootInfo } : {}) }, { status: 503 }); }
     const url = new URL(req.url), { store, DATA } = mods;
     this.stats.http++;
     if (this.env.TEST_MODE === '1' && url.pathname.startsWith('/api/__test/')) return this.testApi(url);
@@ -93,7 +98,7 @@ export class WorldDO extends DurableObject {
   // CPU time per invocation); Date.now() does not advance during synchronous work inside a Worker, so it cannot measure CPU here.
   testApi(url) {
     const st = this.stats, w = this.world;
-    if (url.pathname === '/api/__test/stats') { const secs = Math.max(1, (Date.now() - st.since) / 1000); return Response.json({ ...st, seconds: Math.round(secs), online: w ? w.sessions.size : 0, worldRunning: !!w, zones: w ? w.zones.size : 0,
+    if (url.pathname === '/api/__test/stats') { const secs = Math.max(1, (Date.now() - st.since) / 1000); return Response.json({ ...st, boot: bootInfo, bootSubrequests: bootInfo.genDataFetches /* generated-data fetches at boot only, not Supabase */, seconds: Math.round(secs), online: w ? w.sessions.size : 0, worldRunning: !!w, zones: w ? w.zones.size : 0,
       billedRequestsEstimate: Math.round(st.http + st.msgsIn / 20), perHour: { msgsIn: Math.round(st.msgsIn / secs * 3600), billed: Math.round((st.http + st.msgsIn / 20) / secs * 3600), bytesOutMB: +(st.bytesOut / secs * 3600 / 1048576).toFixed(1) } }); }
     if (url.pathname === '/api/__test/reset') { this.stats = newStats(); return Response.json({ ok: true }); }
     if (url.pathname === '/api/__test/cpu') { // synchronous CPU burn: n scrypt hashes (~25 ms each on a typical CPU)
