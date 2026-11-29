@@ -14,6 +14,7 @@ const hashPw = (pw, salt) => crypto.scryptSync(pw, salt, 32).toString('hex'); //
 const tokens = new Map();
 const cache = { accounts: new Map(), chars: new Map(), world: null };
 let ready = false;
+const badChars = new Set(); // characters whose last save was refused (logged once)
 
 // ---------- backends
 const fileBackend = {
@@ -114,9 +115,16 @@ export const store = {
   saveAccount(acc) { cache.accounts.set(acc.id, acc); queue('aef_accounts', acc.id, acc); },
   listChars(accId) { const a = this.account(accId); return (a?.chars || []).map(cid => cache.chars.get(cid)).filter(Boolean).map(c => ({ id: c.id, name: c.name, level: c.level, job: c.job, look: c.look })); },
   loadChar(cid) { const c = cache.chars.get(cid); return c ? structuredClone(c) : null; },
+  // Refuses (returns false) a character whose gold / bank balance is not a finite number: the last good save stays in
+  // place and nothing is "repaired" automatically. Only this character is skipped; other saves continue normally.
   saveChar(ch) {
+    if (!Number.isFinite(ch.gold) || (ch.bank && !Number.isFinite(ch.bank.bal))) {
+      if (!badChars.has(ch.id)) { badChars.add(ch.id); console.error(`[store] NOT saving character ${ch.id} (${ch.name}): gold=${ch.gold} bank=${ch.bank?.bal} — last good save kept`); }
+      return false;
+    }
+    badChars.delete(ch.id);
     if (!ch.account) for (const a of cache.accounts.values()) if (a.chars.includes(ch.id)) ch.account = a.id;
-    cache.chars.set(ch.id, structuredClone(ch)); queue('aef_chars', ch.id, ch);
+    cache.chars.set(ch.id, structuredClone(ch)); queue('aef_chars', ch.id, ch); return true;
   },
   nameTaken(name) { for (const c of cache.chars.values()) if (c.name === name) return true; return false; },
   worldState() { return cache.world; },

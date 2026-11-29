@@ -29,7 +29,8 @@ Worker「danjon」(cf/worker.js) ──▶ Durable Object「WorldDO」1個 (cf/w
 |---|---|---|
 | `SUPABASE_URL` | Secret | Render と同じ値 |
 | `SUPABASE_SERVICE_ROLE_KEY` | Secret | Render と同じ値（GitHub・チャットには書かない） |
-| `STORE_READONLY` | 変数（任意） | `1` で Supabase へ一切書き込まない（Render と並行して確認する期間用） |
+| `STORE_WRITE` | 変数 | **`1` のときだけ** Supabase へ書き込む。未設定なら読み取り専用（設定忘れで Render と同時に書き込む事故を防ぐ）。起動ログに `Supabase writes ENABLED` / `DISABLED` と出る |
+| `STORE_READONLY` | 変数（任意） | `1` なら `STORE_WRITE` に関係なく読み取り専用 |
 | `LOCAL_DEV` / `DEV_TOOLS` / `DEV_START_GOLD` / `IDLE_PAUSE_MS` | ローカル専用 | `.dev.vars`（git 管理外）にだけ書く。本番では設定しない。`LOCAL_DEV` が無ければ開発用機能は必ず無効 |
 
 Supabase が未設定・接続できない場合、Durable Object は起動せず 503 を返す（空のデータで動いて上書きする事故を防ぐ）。
@@ -51,14 +52,14 @@ npm run cf:deploy
 Cloudflare の Git 連携（Workers Builds）を使う場合: ビルドコマンド `npm ci`、デプロイコマンド `npx wrangler deploy`（`wrangler.toml` の `[build]` が build-data と dist 作成を行う）、ルートディレクトリはリポジトリ直下。
 
 ## Render から切り替える手順
-1. Cloudflare に `STORE_READONLY=1` を付けてデプロイし、Render と並行して表示・ログイン・入場を確認（この間 Cloudflare 側は保存しない）。
+1. Cloudflare を `STORE_WRITE` なし（読み取り専用）でデプロイし、Render と並行して表示・ログイン・入場を確認（この間 Cloudflare 側は保存しない。確認は管理者だけで行う）。
 2. 切り替え時刻を告知。Supabase の aef_* をバックアップ（SQL でコピーテーブルを作成、またはダッシュボードのバックアップ）。
 3. Render を停止（サービスを Suspend）。停止時に Render が全データを保存する。
-4. Cloudflare の `STORE_READONLY` を外して再デプロイ（最新データを読み直して起動）。
+4. Supabase の `aef_world` の `main` 行の `updated_at` が2分以上止まっていることを確認してから、Cloudflare に `STORE_WRITE=1` を設定して再デプロイ（最新データを読み直して起動。ログに `Supabase writes ENABLED`）。Render は休止（スリープ）ではなく Suspend で止める（休止中はアクセスで自動起動して書き込みを再開するため）。
 5. プレイヤーに新 URL を案内。数日間 Render のサービスは削除せず残す。
 
 ## 問題発生時に Render へ戻す手順
-1. Cloudflare 側で `STORE_READONLY=1` を設定して再デプロイ（以後の書き込みを止める）。
+1. Cloudflare 側の `STORE_WRITE` を削除して再デプロイ（以後の書き込みを止める）。`updated_at` が止まったことを確認する。
 2. Render のサービスを Resume。起動時に Supabase の最新データ（Cloudflare 側で保存された分を含む）を読み込む。
 3. 必要なら Cloudflare の Worker を前の版へ戻す: `npx wrangler@4.169.0 rollback <version-id>`。
 4. 2つのサーバーが同時に書き込みモードで動く状態は作らない（データが巻き戻るため）。

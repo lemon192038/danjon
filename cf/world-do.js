@@ -44,7 +44,10 @@ export class WorldDO extends DurableObject {
     const { store } = mods;
     // TEST_MODE (only the "danjon-test" Worker, wrangler.test.toml): never talks to Supabase; data lives in memory
     const test = env.TEST_MODE === '1';
-    store.configure({ url: test ? '' : env.SUPABASE_URL || '', key: test ? '' : env.SUPABASE_SERVICE_ROLE_KEY || '', memory: test, readOnly: env.STORE_READONLY === '1', file: false,
+    // Supabase writes need an explicit STORE_WRITE=1 (so a forgotten setting can never write next to Render); STORE_READONLY=1 still forces read-only
+    const readOnly = !test && (env.STORE_WRITE !== '1' || env.STORE_READONLY === '1');
+    if (!test) console.log(`[store] Supabase writes ${readOnly ? 'DISABLED (read-only; set STORE_WRITE=1 to enable)' : 'ENABLED (STORE_WRITE=1)'}`);
+    store.configure({ url: test ? '' : env.SUPABASE_URL || '', key: test ? '' : env.SUPABASE_SERVICE_ROLE_KEY || '', memory: test, readOnly, file: false,
       onToken: (t, acc) => { this.ctx.storage.put('tok:' + t, { acc, at: Date.now() }).catch(e => console.error('[token]', e?.message)); } });
     await store.init(); // throws (→ 503, retried on the next request) if Supabase is missing or unreachable: never runs on an empty cache
     const now = Date.now(), keep = [], old = [];

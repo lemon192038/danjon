@@ -65,7 +65,7 @@ export class Econ {
   // ── trade
   openTrade(s, z) { const city = z.cityId; const list = Object.keys(GOODS).map(g => ({ g, name: GOODS[g].name, buy: this.goodPrice(city, g), sell: Math.round(this.goodPrice(city, g) * 0.9), local: CITIES[city].goods.produce.includes(g) ? '特産' : CITIES[city].goods.demand.includes(g) ? '需要大' : '' })); s.send({ t: 'open', service: 'trade', data: { city, cityName: CITIES[city].name, list, cargo: s.ch.cargo || {}, cap: this.cargoCap(s.ch), news: this.news.slice(0, 6).map(n => n.v) } }); }
   trade(s, g, n, sell) {
-    const z = s.actor.zone; const city = z.cityId; if (!GOODS[g]) return; n = Math.max(1, Math.min(20, n | 0)); const ch = s.ch; ch.cargo ||= {}; let total = 0;
+    const z = s.actor.zone; const city = z.cityId; if (!Object.hasOwn(GOODS, g)) return; n = Math.max(1, Math.min(20, n | 0)); const ch = s.ch; ch.cargo ||= {}; let total = 0;
     for (let i = 0; i < n; i++) {
       if (sell) { if (!(ch.cargo[g] > 0)) break; const p = Math.round(this.goodPrice(city, g) * 0.9); ch.cargo[g]--; ch.gold += p; total += p; this.supply[city][g] = Math.min(2.5, this.supply[city][g] + 0.05); }
       else { const tot = Object.values(ch.cargo).reduce((a, b) => a + b, 0); if (tot >= this.cargoCap(ch)) break; const p = this.goodPrice(city, g); if (ch.gold < p) break; ch.gold -= p; ch.cargo[g] = (ch.cargo[g] || 0) + 1; total += p; this.supply[city][g] = Math.max(0.35, this.supply[city][g] - 0.05); }
@@ -118,7 +118,7 @@ export class Econ {
     this.decorate(z, ch); this.world.sendSelf(s); s.send({ t: 'homeRefresh', props: z.map.props, tiles: Buffer.from(z.map.tiles).toString('base64') }); this.openHome(s);
   }
   openHome(s) { const ch = s.ch, z = s.actor.zone; if (!z.home) return; const tier = HOME_TPL[z.home.tier]; s.send({ t: 'open', service: 'home', data: { tierName: tier.name, storage: ch.storage || [], cap: tier.storage, slots: tier.slots, display: tier.display, furn: (ch.homeFurn || {})[z.bldgId] || [], shown: (ch.homeDisplay || {})[z.bldgId] || [], owned: ch.furniture || {}, catalog: FURNITURE } }); }
-  buyFurniture(s, k) { const f = FURNITURE[k]; if (!f) return; if (s.ch.gold < f.price) return this.err(s, 'ゴールドが足りません'); s.ch.gold -= f.price; s.ch.furniture ||= {}; s.ch.furniture[k] = (s.ch.furniture[k] || 0) + 1; this.world.sendSelf(s); s.send({ t: 'toast', v: `${f.name}を購入した（自宅で配置できます）` }); }
+  buyFurniture(s, k) { const f = Object.hasOwn(FURNITURE, k) ? FURNITURE[k] : null; if (!f) return; if (s.ch.gold < f.price) return this.err(s, 'ゴールドが足りません'); s.ch.gold -= f.price; s.ch.furniture ||= {}; s.ch.furniture[k] = (s.ch.furniture[k] || 0) + 1; this.world.sendSelf(s); s.send({ t: 'toast', v: `${f.name}を購入した（自宅で配置できます）` }); }
   // ── player shops
   fairPrice(st) { if (st.kind === 'weapon') return Math.round((DATA.weapons.get(st.ref)?.price || 100) * 0.8); if (st.kind === 'armor') return Math.round(150 * Math.pow(2.2, st.tier || 0)); return ITEMS[st.ref]?.price || GOODS[st.ref]?.base || 50; }
   simShops(ch, hours) {

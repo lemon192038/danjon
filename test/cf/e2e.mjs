@@ -33,14 +33,21 @@ async function legacySeed() {
 
 let dev = null, devLog = '';
 async function startDev(extraVars = {}) {
-  fs.writeFileSync(path.join(ROOT, '.dev.vars'), Object.entries({ LOCAL_DEV: '1', SUPABASE_URL: `http://127.0.0.1:${mock.port}`, SUPABASE_SERVICE_ROLE_KEY: 'local-dummy-key', IDLE_PAUSE_MS: '4000', ...extraVars }).map(([k, v]) => `${k}=${v}`).join('\n') + '\n');
+  fs.writeFileSync(path.join(ROOT, '.dev.vars'), Object.entries({ LOCAL_DEV: '1', SUPABASE_URL: `http://127.0.0.1:${mock.port}`, SUPABASE_SERVICE_ROLE_KEY: 'local-dummy-key', STORE_WRITE: '1', IDLE_PAUSE_MS: '4000', ...extraVars }).map(([k, v]) => `${k}=${v}`).join('\n') + '\n');
   const [cmd, ...pre] = WRANGLER.split(' ');
-  dev = spawn(cmd, [...pre, 'dev', '--port', String(PORT), '--ip', '127.0.0.1'], { cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, WRANGLER_SEND_METRICS: 'false' } });
+  dev = spawn(cmd, [...pre, 'dev', '--port', String(PORT), '--ip', '127.0.0.1'], { cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe'], detached: true, env: { ...process.env, WRANGLER_SEND_METRICS: 'false' } });
   dev.stdout.on('data', d => { devLog += d; }); dev.stderr.on('data', d => { devLog += d; });
   for (let i = 0; i < 120; i++) { await wait(500); try { if ((await fetch(BASE + '/healthz')).ok) return; } catch {} }
   throw new Error('wrangler dev did not start\n' + devLog.slice(-2000));
 }
-async function stopDev() { if (!dev) return; dev.kill('SIGINT'); await new Promise(r => { dev.on('exit', r); setTimeout(r, 8000); }); dev = null; }
+// stop wrangler AND its workerd child (own process group), then wait until the port is free — otherwise a "restart"
+// silently keeps talking to the old instance
+async function stopDev() {
+  if (!dev) return; const p = dev; dev = null;
+  try { process.kill(-p.pid, 'SIGINT'); } catch {} await new Promise(r => { p.on('exit', r); setTimeout(r, 8000); });
+  for (let i = 0; i < 40; i++) { try { await fetch(BASE + '/healthz'); } catch { return; } if (i === 10) try { process.kill(-p.pid, 'SIGKILL'); } catch {} await wait(250); }
+  throw new Error('wrangler dev did not stop (port still in use)');
+}
 
 // a scripted WebSocket client (same protocol as the browser)
 async function client(token, { charId = null, create = null } = {}) {
@@ -126,6 +133,29 @@ try {
   await stopDev(); await startDev();
   const C = await client(L.token, { charId: legacyCid }); ok('login token survives a restart', await until(() => C.zone && C.me), C.zone?.id); C.ws.close();
   { const r = await post('/api/login', { user: 'cfnewbie', pass: 'pass1234' }); ok('account created on Cloudflare logs in after restart', !!r.token); }
+  ok('STORE_WRITE=1: writes enabled and saved to Supabase', /Supabase writes ENABLED/.test(devLog) && log.some(l => l.t === 'aef_chars' && !l.fail));
+
+  // ---------- read-only (STORE_WRITE not set): play, buy, register, disconnect, idle pause — nothing reaches Supabase
+  const mockGet = async p => (await fetch(`http://127.0.0.1:${mock.port}${p}`)).json();
+  await stopDev(); const pre = devLog.length; await startDev({ STORE_WRITE: '' });
+  const writesBefore = (await mockGet('/__log')).filter(l => !l.loadFail).length; const dumpBefore = JSON.stringify(await mockGet('/__dump'));
+  { const r = await post('/api/register', { user: 'rouser', pass: 'pass1234' }); const lg = await post('/api/login', { user: 'legacyhero', pass: 'old-pass!' });
+    const D = await client(lg.token, { charId: legacyCid }); const inGame = await until(() => D.zone && D.me);
+    D.send({ t: 'menu', op: 'buy', kind: 'item', ref: 'hp', n: 1 }); D.send({ t: 'chat', v: 'read-only check' }); await wait(1500); D.ws.close();
+    const E2 = await client(r.token, { create: { name: '読取専用', wt: 2, look: {} } }); const e2in = await until(() => E2.zone && E2.me); E2.ws.close();
+    await wait(9000); // past the idle pause (4 s): saveAll + drain run, but must not write
+    const writesAfter = (await mockGet('/__log')).filter(l => !l.loadFail).length;
+    ok('read-only: no Supabase writes (play, buy, new account, disconnect, idle pause)', inGame && e2in && /Supabase writes DISABLED/.test(devLog.slice(pre)) && /\[world\] paused/.test(devLog.slice(pre)) && writesAfter === writesBefore && JSON.stringify(await mockGet('/__dump')) === dumpBefore, `${writesAfter - writesBefore} writes`); }
+
+  // ---------- Supabase load fails: 503, no World started on an empty cache, nothing written; recovers once Supabase answers
+  await stopDev(); await fetch(`http://127.0.0.1:${mock.port}/__failLoad?n=1000`, { method: 'POST' }); const pre2 = devLog.length; await startDev();
+  { const st = await fetch(BASE + '/api/stats'); const lg = await fetch(BASE + '/api/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ user: 'legacyhero', pass: 'old-pass!' }) });
+    let wsRefused = false; try { const F = await client('x'); await wait(800); wsRefused = F.ws.readyState !== 1; } catch { wsRefused = true; }
+    await until(() => /\[boot\]/.test(devLog.slice(pre2)), 5000); // wrangler prints the log a little after the response
+    const after = devLog.slice(pre2); const writes = (await mockGet('/__log')).filter(l => !l.loadFail).length;
+    ok('Supabase load failure: 503 and no empty World', st.status === 503 && lg.status === 503 && wsRefused && !/\[world\] started/.test(after) && /\[boot\]/.test(after) && writes === writesBefore, `stats ${st.status}, login ${lg.status}, ws refused ${wsRefused}, world started ${/\[world\] started/.test(after)}, boot error logged ${/\[boot\]/.test(after)}, writes ${writes - writesBefore}`);
+    await fetch(`http://127.0.0.1:${mock.port}/__failLoad?n=0`, { method: 'POST' });
+    const j = await (await fetch(BASE + '/api/stats')).json(); ok('recovers on the next request once Supabase answers', j.weapons > 10000, JSON.stringify(j).slice(0, 60)); }
   await browser.close();
 } catch (e) { ok('e2e run', false, e.stack); }
 finally { await stopDev(); mock.srv.close(); try { fs.unlinkSync(path.join(ROOT, '.dev.vars')); } catch {} }
