@@ -8,6 +8,8 @@ import { drawMagicCircle } from './circles.js';
 import { identWeapon, drawWielder, drawBody, isBody } from './identity.js';
 import { MOTION, motionAngle, motionExt } from './motion.js';
 import { morphOf, drawFull, drawPartial, transitionAlpha } from './morphs.js';
+const IMGS = new Map(); // boss illustrations (ボスの玉座): loaded once, drawn when ready
+function bossImg(src) { let m = IMGS.get(src); if (!m) { m = new Image(); m.src = src; IMGS.set(src, m); } return m.complete && m.naturalWidth ? m : null; }
 
 const TAU = Math.PI * 2;
 const ec = e => ELEMENT_COLORS[e] || '#fff';
@@ -173,8 +175,9 @@ export class Renderer {
       const sc = d.boss ? 2 : d.kind === 'summon' ? 0.75 : 1; const spr = d.kind === 'summon' ? monsterSprite({ sprite: { clone: 'spirit', familiar: 'spirit', golem: 'golem', spirit: 'spirit', turret: 'golem', skeleton: 'undead', beast: 'beast', puppet: 'humanoid', tome: 'eye' }[d.sk] || 'spirit', fam: d.sk, el: 'holy' }, Math.floor(now / 300) % 2) : monsterSprite(d, Math.floor(now / (300 - (moving ? 120 : 0))) % 2);
       g.translate(x, y + air); const flip = Math.cos(e.facing) < 0 ? -1 : 1; g.scale(flip * sc, sc);
       if (e.flags & 512) { g.shadowColor = '#ff2040'; g.shadowBlur = 6; }
-      if (isBody(d.sk)) drawBody(g, d.sk, now, e.act); else g.drawImage(spr, -12, -20);
-      if (flash && !isBody(d.sk)) { g.globalCompositeOperation = 'source-atop'; g.globalAlpha = 0.8; g.fillStyle = '#fff'; g.fillRect(-12, -20, 24, 24); }
+      const im = d.img ? bossImg(d.img) : null;
+      if (im) g.drawImage(im, -15, -34, 30, 40); else if (isBody(d.sk)) drawBody(g, d.sk, now, e.act); else g.drawImage(spr, -12, -20);
+      if (flash && !isBody(d.sk) && !im) { g.globalCompositeOperation = 'source-atop'; g.globalAlpha = 0.8; g.fillStyle = '#fff'; g.fillRect(-12, -20, 24, 24); }
       g.restore();
     } else {
       const look = d.look || {}; const c = Math.cos(e.facing), s = Math.sin(e.facing); const dir = Math.abs(c) > 0.55 ? 2 : s < 0 ? 1 : 0;

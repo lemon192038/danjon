@@ -191,7 +191,7 @@ function predict(dt) {
   if (sv.dead || (flags & 8) || (flags & 16)) mm = 0;
   if (moving && mm > 0) {
     const l = Math.max(1, Math.hypot(state.input.mx, state.input.my)); const spd = 82 * (state.self.d.move || 1) * (1 + (sv.bm?.move || 0)) * mm;
-    const dx = state.input.mx / l * spd * dt / 1000, dy = state.input.my / l * spd * dt / 1000; const r = 4.8;
+    const iv = sv.inv ? -1 : 1; const dx = iv * state.input.mx / l * spd * dt / 1000, dy = iv * state.input.my / l * spd * dt / 1000; const r = 4.8;
     const blk = (x, y) => { const tx = Math.floor(x / 16), ty = Math.floor(y / 16); return tx < 0 || ty < 0 || tx >= z.w || ty >= z.h || BLOCK.has(z.tiles[ty * z.w + tx]); };
     const can = (x, y) => !blk(x - r, y - r) && !blk(x + r, y - r) && !blk(x - r, y + r) && !blk(x + r, y + r);
     const inside = !can(me.x, me.y);
