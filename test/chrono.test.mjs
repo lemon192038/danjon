@@ -58,6 +58,9 @@ test('chrono blade thrower', async () => {
     // collapse: gauge rules, 6 seconds, timelag style available, returns to the previous style
     S.gauge = 0; C.chronoDeal(z, a, m1, 1, {}, z.now); assert.equal(S.gauge, 2); C.chronoDeal(z, a, m1, 1, { isSkill: 1, finisher: 1 }, z.now); assert.equal(S.gauge, 20); C.chronoParry(a); assert.equal(S.gauge, 32);
     S.gauge = 100; S.style = 'pierce'; S.prevStyle = 'pierce'; a.cds = {}; a.action = null; assert.equal(a.useSkill('chr_collapse', z, {}), 'ok'); for (let i = 0; i < 3; i++) z.tick(50); assert.ok(S.collapseUntil > z.now);
+    // no infinite collapse: the gauge is spent on activation, does not refill during it, and a re-cast cannot extend it
+    { assert.equal(S.gauge, 0, 'gauge spent'); const end = S.collapseUntil; C.chronoDeal(z, a, m1, 1, { isSkill: 1, finisher: 1 }, z.now); assert.equal(S.gauge, 0, 'no gain during the collapse');
+      S.gauge = 100; a.cds = {}; a.action = null; z.tick(50); a.useSkill('chr_collapse', z, {}); for (let i = 0; i < 3; i++) z.tick(50); assert.equal(S.collapseUntil, end, 're-cast does not extend'); S.gauge = 0; }
     // collapse = enemies' time stops: no movement, no attacks, no status damage, no damage taken; timers resume afterwards
     m1.statuses.bleed = { until: z.now + 3000, stacks: 1, src: a.id, pow: 1, nextDot: z.now }; const hpF = m1.hp, xF = m1.x; m1.vx = 50;
     for (let i = 0; i < 20; i++) z.tick(50); assert.equal(m1.hp, hpF, 'no status damage while time is stopped'); assert.equal(m1.x, xF, 'no movement'); assert.ok(!m1.canAct(z.now), 'cannot act');

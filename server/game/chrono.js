@@ -39,7 +39,7 @@ export function chronoMul(z, a, t, o, now) { if (!isChrono(a)) return 1; const C
 // after a hit landed (one registration per damage event)
 export function chronoDeal(z, a, t, dmg, o, now) { if (!isChrono(a)) return; const C = cstate(a);
   C.combo = (now - C.lastHit <= 4000 ? C.combo : 0) + 1; C.lastHit = now; const H = C.hits.get(t.id) || []; H.push(now); C.hits.set(t.id, H); if (C.hits.size > 64) for (const k of [...C.hits.keys()].slice(0, 32)) C.hits.delete(k);
-  const skill = !!o.isSkill || !!o.chronoSkill; C.gauge = Math.min(100, C.gauge + (skill ? GAUGE.skill : GAUGE.normal) + (o.finisher ? GAUGE.finisher : 0) + (t.boss && o.el && o.weak ? GAUGE.weak : 0));
+  const skill = !!o.isSkill || !!o.chronoSkill; if (!(C.collapseUntil > now)) C.gauge = Math.min(100, /* no gauge gain during a collapse */ C.gauge + (skill ? GAUGE.skill : GAUGE.normal) + (o.finisher ? GAUGE.finisher : 0) + (t.boss && o.el && o.weak ? GAUGE.weak : 0));
   t.cmark ||= {}; const mk = t.cmark[a.id] = Math.min(100, (t.cmark[a.id] || 0) + (skill ? MARK.skill : C.style === 'pierce' ? MARK.pierce : MARK.knife)); if (mk >= 100 && C.empower !== t.id) { C.empower = t.id; z.fx({ t: 'cmark', id: t.id, v: 100 }); } }
 export function chronoParry(a) { if (isChrono(a)) cstate(a).gauge = Math.min(100, cstate(a).gauge + GAUGE.parry); }
 export function chronoKill(z, a, now) { if (!isChrono(a)) return; const C = cstate(a); if (C.style === 'rapid') { C.killStacks = Math.min(3, C.killStacks + 1); C.lastKill = now; a.refreshStats(); } }
@@ -62,7 +62,8 @@ export function chronoEff(z, a, e, lvM, ctx, now) { if (!isChrono(a)) return a.s
   const emp = C.empower && z.actors.get(C.empower) && !z.actors.get(C.empower).dead ? z.actors.get(C.empower) : null; const useEmp = () => { if (emp) { emp.cmark[a.id] = 0; C.empower = null; z.fx({ t: 'cmark', id: emp.id, v: 0 }); } };
   const St = STYLES[C.style === 'timelag' ? C.prevStyle : C.style];
   switch (e.c) {
-    case 'collapse': if (C.gauge < 100) return a.session?.send({ t: 'err', v: `時刻崩壊ゲージが足りない（${Math.floor(C.gauge)}/100）` }); C.collapseUntil = now + 6000; z.collapseUntil = Math.max(z.collapseUntil || 0, C.collapseUntil); z.collapseTeam = a.team; for (const t of z.actorsList()) if (isEnemyUnit(t, z)) { t.action = null; t.vx = t.vy = 0; } C.prevStyle = C.style === 'timelag' ? C.prevStyle : C.style; a.refreshStats(); z.fx({ t: 'collapse', id: a.id, v: 1 }); return;
+    case 'collapse': if (C.collapseUntil > now) return a.session?.send({ t: 'err', v: '時刻崩壊中は重ねて発動できない' }); /* no re-cast to extend it */
+      if (C.gauge < 100) return a.session?.send({ t: 'err', v: `時刻崩壊ゲージが足りない（${Math.floor(C.gauge)}/100）` }); C.gauge = 0; /* the gauge is spent on activation */ C.collapseUntil = now + 6000; z.collapseUntil = Math.max(z.collapseUntil || 0, C.collapseUntil); z.collapseTeam = a.team; for (const t of z.actorsList()) if (isEnemyUnit(t, z)) { t.action = null; t.vx = t.vy = 0; } C.prevStyle = C.style === 'timelag' ? C.prevStyle : C.style; a.refreshStats(); z.fx({ t: 'collapse', id: a.id, v: 1 }); return;
     case 'misdirect': { const dir = Math.atan2((ctx.ty ?? a.y + Math.sin(a.facing)) - a.y, (ctx.tx ?? a.x + Math.cos(a.facing)) - a.x); const n = 5 + (emp ? 3 : 0); useEmp(); const x0 = a.x, y0 = a.y; const D = 7 * M;
       z.push(a, Math.cos(dir) * D, Math.sin(dir) * D); a.invulnUntil = Math.max(a.invulnUntil, now + 200); z.fx({ t: 'mirage', id: a.id, x: Math.round(x0), y: Math.round(y0) });
       const iv = C.style === 'rapid' ? 40 : 80; for (let i = 0; i < n; i++) { const px = x0 + Math.cos(dir) * D * (i + 1) / n, py = y0 + Math.sin(dir) * D * (i + 1) / n;
