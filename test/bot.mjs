@@ -13,7 +13,7 @@ export async function runBot(base, { wt = 1, name = 'bot' + Math.floor(Math.rand
     const m = JSON.parse(raw);
     if (m.t === 'authok') send({ t: 'create', name, wt, look: { body: 1, hair: 2 } });
     else if (m.t === 'chars' && m.list.length) send({ t: 'play', id: m.list[0].id });
-    else if (m.t === 'zone') st.zone = m;
+    else if (m.t === 'zone') { st.zone = m; if (String(m.id || '').startsWith('dg:') || m.kind === 'dungeon') st.dungeonEntered = true; }
     else if (m.t === 'self') st.self = m;
     else if (m.t === 's') { st.snaps++; st.me = m.me; for (const f of m.full) st.ents.set(f.id, f); st.list = m.ents; for (const f of m.fx) { if (f.t === 'dmg' && !f.a && !f.h) st.dmg += f.v; if (f.t === 'die') st.kills++; } }
     else if (m.t === 'note') st.notes.push(m);

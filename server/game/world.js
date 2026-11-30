@@ -206,7 +206,7 @@ export class World {
   }
   // ---------- dungeon flow
   enterDungeon(s, dId, diff, floor) {
-    const d = DATA.dungeons.get(dId); if (!d || !DIFFICULTIES.some(x => x.id === diff)) return;
+    const d = DATA.dungeons.get(dId); if (!d || !DIFFICULTIES.some(x => x.id === diff)) return s.send({ t: 'err', v: 'そのダンジョン・難易度には入れません' });
     if (d.id === 'sunken' && !this.events.prog(s.ch, 'ev_sunken')) return s.send({ t: 'err', v: '沈没王国への道はまだ見つかっていない' });
     if (d.id === 'luna' && !this.events.isDone(s.ch, 'ev_blackmoon')) return s.send({ t: 'err', v: '月面転移門は閉ざされている' });
     if (d.maxFloor && floor > d.maxFloor) floor = 1;
@@ -219,7 +219,7 @@ export class World {
     // return point: interiors are freed when empty, so remember the city and the door instead of the interior itself
     const cz = s.actor.zone; let ret = cz.id, retPos = null;
     if (cz.kind === 'dungeon') { ret = cz.returnTo; retPos = cz.returnPos; } else if (cz.kind === 'interior' && cz.cityId) { ret = cz.cityId; const cty = this.zones.get(cz.cityId); if (cz.door && cty) retPos = cty.tileCenter([cz.door.x, cz.door.y + 1]); }
-    const members = this.partyMembersHere(s);
+    const members = this.partyMembersHere(s); if (!members.includes(s)) members.unshift(s); // the player who pressed the button always enters
     const key = this.partyOf(s.ch.id)?.id || s.ch.id;
     const z = this.instance(key, dId, diff, floor); z.returnTo = ret; z.returnPos = retPos;
     for (const m of members) this.enterZone(m, z);

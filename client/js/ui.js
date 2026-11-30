@@ -51,6 +51,7 @@ export class UI {
     this.$('#respawn').onclick = () => net.send({ t: 'respawn' });
     const ci = this.$('#chatin'); ci.addEventListener('keydown', e => { if (e.key === 'Enter') { if (ci.value.trim()) net.send({ t: 'chat', v: ci.value }); ci.value = ''; ci.blur(); } if (e.key === 'Escape') ci.blur(); e.stopPropagation(); });
     ci.addEventListener('focus', () => this.chatOpen = true); ci.addEventListener('blur', () => this.chatOpen = false);
+    net.on('zone', () => clearTimeout(this.enterWait)); net.on('err', () => clearTimeout(this.enterWait)); // dungeon entry answered
     net.on('chat', m => this.chat(m.from, m.v)); net.on('cityInfo', m => { this.cityInfo = m; if (this.panel === 'city') this.render(); }); net.on('casinoResult', m => { this.casinoRes = m; if (this.panel === 'casino') this.render(); }); net.on('open', m => m.service && this.openService(m.service, m.data)); net.on('party', m => { if (this.state.self) this.state.self.party = m.v; if (this.panel === 'party') this.render(); });
     net.on('invite', m => { if (confirm(`${m.from} からパーティーに招待されました。参加しますか？`)) net.menu('accept', { pid: m.pid }); });
     net.on('npcList', m => { this.npcList = m.list; if (this.panel === 'party' || this.panel === 'npcs') this.render(); });
@@ -157,7 +158,9 @@ export class UI {
       case 'shopWt': this.shopWt = +v; loadType(+v).then(() => this.render()); return;
       case 'qAccept': return m('quest', { act: 'accept', id: v }); case 'qTurn': return m('quest', { act: 'turnin', id: v }); case 'qAbandon': return m('quest', { act: 'abandon', id: v });
       case 'dsel': this.sel.dun = v; return this.render(); case 'diff': this.sel.diff = v; return this.render();
-      case 'enter': this.closeModal(); return m('dungeon', { id: this.sel.dun, diff: this.sel.diff || 'NORMAL', floor: +v });
+      case 'enter': this.closeModal(); if (this.net.ws?.readyState !== 1) return this.toast('サーバーとの接続が切れています。再接続してからもう一度お試しください', 'err');
+        clearTimeout(this.enterWait); this.enterWait = setTimeout(() => this.toast('ダンジョンへの入場に応答がありません。もう一度お試しください', 'err'), 5000);
+        return m('dungeon', { id: this.sel.dun, diff: this.sel.diff || 'NORMAL', floor: +v });
       case 'leave': this.closeModal(); return m('leave');
       case 'invite': { const n = this.modal.querySelector('#invname')?.value; if (n) m('invite', { name: n }); return; }
       case 'leaveParty': return m('leaveParty'); case 'kick': return m('kick', { id: v });

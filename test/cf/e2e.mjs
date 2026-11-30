@@ -109,6 +109,7 @@ try {
 
   // ---------- gameplay: combat / dungeon / NPC via the existing bot
   const bot = await runBot(BASE, { wt: 5, seconds: 6, name: 'cfbot' });
+  ok('bot entered a dungeon (zone kind dungeon received)', bot.dungeonEntered === true);
   ok('combat, skills and dungeon work (bot)', bot.snaps > 50 && (bot.dmg > 0 || bot.kills > 0), `snaps ${bot.snaps}, dmg ${Math.round(bot.dmg)}, kills ${bot.kills}`);
   ok('79 overworld zones created', /\[world\] started: (\d+) zones/.test(devLog) && +devLog.match(/\[world\] started: (\d+) zones/)[1] >= 79, devLog.match(/\[world\] started: \d+ zones/)?.[0]);
 
