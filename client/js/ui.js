@@ -46,6 +46,16 @@ export class UI {
       <div id="deadov"><h2>戦闘不能</h2><button id="respawn" class="primary">街へ帰還する</button></div><div id="interact"></div>`;
     this.$ = s => hud.querySelector(s);
     this.modal = document.getElementById('modal');
+    // Touch: run a button's action when the finger lifts on the same button (iOS Safari may drop the click event, e.g. when the
+    // panel content changes during the tap or the tap is taken as a hover, which looks like a dead button). The compatibility
+    // click is cancelled so the action never runs twice and nothing behind a closed panel gets hit.
+    let tap = null;
+    this.modal.addEventListener('touchstart', e => { const t = e.touches.length === 1 && e.target.closest('[data-act]'); tap = t && !/^(INPUT|SELECT|TEXTAREA|LABEL)$/.test(t.tagName) ? { t, act: t.dataset.act, v: t.dataset.v, x: e.touches[0].clientX, y: e.touches[0].clientY } : null; }, { passive: true });
+    this.modal.addEventListener('touchmove', e => { if (tap && Math.hypot(e.touches[0].clientX - tap.x, e.touches[0].clientY - tap.y) > 12) tap = null; }, { passive: true });
+    this.modal.addEventListener('touchcancel', () => { tap = null; });
+    this.modal.addEventListener('touchend', e => { const d = tap; tap = null; if (!d) return; const p = e.changedTouches[0], t = e.target.closest('[data-act]');
+      if (!t || t.dataset.act !== d.act || t.dataset.v !== d.v || Math.hypot(p.clientX - d.x, p.clientY - d.y) > 12) return;
+      e.preventDefault(); this.onClick({ target: t }); }, { passive: false });
     this.modal.addEventListener('click', e => this.onClick(e)); this.modal.addEventListener('change', e => this.onChange(e)); this.modal.addEventListener('input', e => this.onInputEv(e));
     hud.querySelector('#menubtns').addEventListener('click', e => { const k = e.target.dataset.key; if (k) this.key(k); });
     this.$('#respawn').onclick = () => net.send({ t: 'respawn' });
@@ -126,7 +136,7 @@ export class UI {
     if (map[k]) { if (this.panel === map[k] && this.modalOpen) this.closeModal(); else this.open(map[k]); }
   }
   open(p, service = null) { if (p === 'skills') this.tut.event('menu'); if (p === 'city') this.cityInfo = null; if (p === 'journal') { this.journal = null; } this.panel = p; this.service = service; this.modalOpen = true; this.modal.style.display = 'flex'; sfx.ui(); if (p === 'party' || p === 'npcs') { this.net.menu('npcList'); this.net.menu('players'); } this.render(); }
-  closeModal() { this.modalOpen = false; this.modal.style.display = 'none'; this.panel = null; this.service = null; }
+  closeModal() { this._html = null; this.modalOpen = false; this.modal.style.display = 'none'; this.panel = null; this.service = null; }
   openService(s, data) {
     if (this.cityPanel(s, data)) return;
     this.svc = data;
@@ -137,7 +147,7 @@ export class UI {
     this.open(p, s);
   }
   wrap(title, body, tabs = '') { return `<div class="panel"><div class="ph"><h2>${title}</h2>${tabs}<button data-act="close" class="x">✕</button></div><div class="pb">${body}</div></div>`; }
-  render() { if (!this.modalOpen || !this.self) return; const fn = this['p_' + this.panel]; this.modal.innerHTML = fn ? fn.call(this) : ''; }
+  render() { if (!this.modalOpen || !this.self) return; const fn = this['p_' + this.panel]; const html = fn ? fn.call(this) : ''; if (html !== this._html) { this.modal.innerHTML = html; this._html = html; } } // unchanged content is not rebuilt (a rebuild under a finger can cancel the tap)
   onChange(e) { const t = e.target; if (t.dataset.shopwt) { this.shopWt = +t.value; loadType(this.shopWt).then(() => this.render()); return; } if (t.dataset.set) { this.sel[t.dataset.set] = t.value; this.render(); } if (t.dataset.setting) { const s = this.ctx.settings; s[t.dataset.setting] = t.type === 'checkbox' ? t.checked : t.type === 'range' ? +t.value : t.value; this.ctx.saveSettings(); } }
   onInputEv(e) { const t = e.target; if (t.dataset.search) { this.sel.search = t.value; clearTimeout(this._st); this._st = setTimeout(() => { this.render(); const n = this.modal.querySelector('[data-search]'); if (n) { n.focus(); n.selectionStart = n.value.length; } }, 250); } }
   onClick(e) {
