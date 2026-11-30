@@ -266,7 +266,7 @@ export class Zone {
   playerTick(p, now) {
     if (p.wt?.morph) morphTick(this, p, now);
     if (p.chrono) chronoTick(this, p, now);
-    let inp = p.input || {}; if (p.invertUntil > now) inp = { ...inp, mx: -(inp.mx || 0), my: -(inp.my || 0) }; /* ボスの玉座: controls inverted */
+    const inp = p.input || {};
     if (p.aimX != null && (!p.action || p.action.type === 'attack' || p.action.type === 'aim' || p.action.type === 'charge' || p.action.type === 'channel' || p.action.type === 'guard' || p.action.type === 'iai' || p.action.type === 'breath' || p.action.type === 'drill' || p.action.type === 'barrage')) {
       const lock = p.autoAim && p.action?.type === 'attack' ? p.lockTarget(this, false) : null;
       if (lock) p.facing = Math.atan2(lock.y - p.y, lock.x - p.x);

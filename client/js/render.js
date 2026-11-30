@@ -10,6 +10,14 @@ import { MOTION, motionAngle, motionExt } from './motion.js';
 import { morphOf, drawFull, drawPartial, transitionAlpha } from './morphs.js';
 const IMGS = new Map(); // boss illustrations (ボスの玉座): loaded once, drawn when ready
 function bossImg(src) { let m = IMGS.get(src); if (!m) { m = new Image(); m.src = src; IMGS.set(src, m); } return m.complete && m.naturalWidth ? m : null; }
+const fxImg = k => bossImg(`/img/throne/fx/${k}.png`); // attack pictures of the throne bosses
+const SPIN = new Set(['gearR', 'gearB', 'vortex', 'portal', 'clock', 'orb']);
+// draw an attack picture over a telegraph shape (rect: stretched along it, circle: fills it, arc: at the tip)
+function drawShapeImg(g, f, im, alpha) { g.save(); g.translate(f.x, f.y); g.globalAlpha = alpha;
+  if (f.s === 'circle') g.drawImage(im, -f.r, -f.r * 0.85, f.r * 2, f.r * 1.7);
+  else if (f.s === 'arc') { g.rotate(f.a); g.drawImage(im, f.r * 0.15, -f.r * 0.45, f.r * 0.9, f.r * 0.9); }
+  else if (f.s === 'rect') { g.rotate(f.a); g.drawImage(im, 0, -f.w / 2 * 1.4, f.l, f.w * 1.4); }
+  g.restore(); }
 
 const TAU = Math.PI * 2;
 const ec = e => ELEMENT_COLORS[e] || '#fff';
@@ -43,7 +51,7 @@ export class Renderer {
     const now = this.time; const E = id => ents.get(id);
     switch (f.t) {
       case 'sh': { const pv = f.v ? vfxProfile(f.v, f.e !== 'phys' ? f.e : null) : null; this.fx.push({ k: 'shape', ...f, pv, t0: now, dur: (f.s === 'beam' ? 220 : f.s === 'circle' ? 260 : 180) * (pv ? 1.7 : 1) }); if (pv) { const rad = f.r || f.l || 30; const o = f.s === 'slam' ? { x: f.x + Math.cos(f.a) * f.d, y: f.y + Math.sin(f.a) * f.d } : f; motifParticles(this, pv, o.x, o.y, rad, f.a, f.s === 'arc' ? f.ar * Math.PI / 180 : f.s === 'thrust' || f.s === 'beam' ? 0.3 : Math.PI * 2); if (pv.motif === 'lightning' || pv.motif === 'pillars') for (let i = 0; i < 3; i++) this.fx.push({ k: pv.motif === 'lightning' ? 'bolt' : 'pillar', x: o.x + Math.cos(f.a) * rad * Math.random(), y: o.y + Math.sin(f.a) * rad * Math.random(), e: f.e, c: pv.c2, t0: now + i * 40, dur: 260 }); } } if (f.s === 'slam') this.ring(f.x + Math.cos(f.a) * f.d, f.y + Math.sin(f.a) * f.d, f.r, f.e); break;
-      case 'tele': this.fx.push({ k: 'tele', ...f, pv: f.v ? vfxProfile(f.v, f.e !== 'phys' ? f.e : null) : null, t0: now, dur: f.d }); break;
+      case 'tele': this.fx.push({ k: 'tele', ...f, pv: f.v ? vfxProfile(f.v, f.e !== 'phys' ? f.e : null) : null, t0: now, dur: f.d }); if (f.img) this.fx.push({ k: 'thimg', ...f, t0: now + f.d, dur: 380 }); break;
       case 'boom': if (f.v) { const pv = vfxProfile(f.v, f.e !== 'phys' ? f.e : null); motifParticles(this, pv, f.x, f.y, f.r); this.fx.push({ k: 'sigil', x: f.x, y: f.y, r: f.r * 1.1, pv, t0: now, dur: 500 }); }
         this.ring(f.x, f.y, f.r, f.e); for (let i = 0; i < Math.min(30, f.r); i++) this.part(f.x, f.y, ec(f.e), 40 + Math.random() * 60, 500); this.fx.push({ k: 'flash', x: f.x, y: f.y, r: f.r * 1.4, e: f.e, t0: now, dur: 300 }); if (this.settings.shake) this.shake = Math.max(this.shake, Math.min(6, f.r / 12)); break;
       case 'bolt': this.fx.push({ k: 'bolt', x: f.x, y: f.y, e: f.e, t0: now, dur: 200 }); break;
@@ -147,6 +155,7 @@ export class Renderer {
   }
   drawArea(a, ox, oy, now) {
     const g = this.g; const [x, y, r, el, kind, ally] = a; const col = ec(el || (ally ? 'holy' : 'dark'));
+    if (a[6]?.startsWith?.('th:')) { const k = a[6].slice(3), im = fxImg(k); if (im) { g.save(); g.translate(x + ox, y + oy); if (SPIN.has(k)) g.rotate(now / (k === 'vortex' ? -260 : 500) * (k === 'gearB' ? -1 : 1)); const w = r * 2, h = w * im.naturalHeight / im.naturalWidth; g.globalAlpha = 0.95; g.drawImage(im, -w / 2, -h / 2, w, h); g.restore(); g.globalAlpha = 1; return; } }
     g.save(); g.translate(x + ox, y + oy);
     if (kind === 3) { for (let i = 0; i < 5; i++) { const an = now / 200 + i * TAU / 5; g.fillStyle = '#d0e8ff'; g.fillRect(Math.cos(an) * r * 0.8 - 2, Math.sin(an) * r * 0.8 - 1, 4, 2); } g.restore(); return; }
     g.globalAlpha = kind === 2 ? 0.35 : 0.16 + Math.sin(now / 250) * 0.04; g.fillStyle = col; g.beginPath(); g.ellipse(0, 0, r, r * 0.75, 0, 0, TAU); g.fill();
@@ -158,6 +167,7 @@ export class Renderer {
   drawTele(f, ox, oy, now) {
     const g = this.g; const p = Math.min(1, (now - f.t0) / f.dur); const col = f.pv ? f.pv.c1 : f.e && f.e !== 'phys' ? ec(f.e) : '#ff4040';
     if (f.pv && f.ally) { this.drawSigil({ x: f.x, y: f.y, r: f.r, pv: f.pv, t0: f.t0, dur: f.dur }, ox, oy, now, 0.5 + p * 0.5); return; }
+    if (f.img) { const im = fxImg(f.img); if (im) { g.save(); g.translate(ox, oy); drawShapeImg(g, f, im, 0.15 + p * 0.35); g.restore(); } }
     g.save(); g.translate(f.x + ox, f.y + oy); g.globalAlpha = 0.18 + p * 0.2; g.fillStyle = col; g.strokeStyle = col;
     const path = (k) => { g.beginPath(); if (f.s === 'circle') g.arc(0, 0, f.r * k, 0, TAU); else if (f.s === 'arc') { g.moveTo(0, 0); g.arc(0, 0, f.r * k, f.a - f.ar * Math.PI / 360, f.a + f.ar * Math.PI / 360); g.closePath(); } else if (f.s === 'slam') g.arc(Math.cos(f.a) * f.dd, Math.sin(f.a) * f.dd, f.r * k, 0, TAU); else { g.rotate(f.a); g.rect(0, -f.w / 2, f.l * k, f.w); } };
     path(1); g.globalAlpha = 0.15; g.fill(); g.globalAlpha = 0.55; g.lineWidth = 1; g.stroke(); g.restore(); g.save(); g.translate(f.x + ox, f.y + oy); g.fillStyle = col; path(p); g.globalAlpha = 0.3; g.fill(); g.restore(); g.globalAlpha = 1;
@@ -176,7 +186,7 @@ export class Renderer {
       g.translate(x, y + air); const flip = Math.cos(e.facing) < 0 ? -1 : 1; g.scale(flip * sc, sc);
       if (e.flags & 512) { g.shadowColor = '#ff2040'; g.shadowBlur = 6; }
       const im = d.img ? bossImg(d.img) : null;
-      if (im) g.drawImage(im, -15, -34, 30, 40); else if (isBody(d.sk)) drawBody(g, d.sk, now, e.act); else g.drawImage(spr, -12, -20);
+      if (im) { const h = 34, w = Math.min(46, h * im.naturalWidth / im.naturalHeight); g.drawImage(im, -w / 2, -h + 6, w, h); } else if (isBody(d.sk)) drawBody(g, d.sk, now, e.act); else g.drawImage(spr, -12, -20);
       if (flash && !isBody(d.sk) && !im) { g.globalCompositeOperation = 'source-atop'; g.globalAlpha = 0.8; g.fillStyle = '#fff'; g.fillRect(-12, -20, 24, 24); }
       g.restore();
     } else {
@@ -250,6 +260,7 @@ export class Renderer {
     g.restore();
   }
   drawFx(f, ox, oy, now) {
+    if (f.k === 'thimg') { if (now < f.t0) return; const im = fxImg(f.img); if (im) { const g = this.g; g.save(); g.translate(ox, oy); drawShapeImg(g, f, im, 1 - (now - f.t0) / f.dur); g.restore(); g.globalAlpha = 1; } return; } // the attack lands
     const g = this.g; const p = (now - f.t0) / f.dur; const col = ec(f.e); g.save(); g.translate(f.x + ox, f.y + oy);
     if (f.k === 'shape') {
       const pv = f.pv; g.globalAlpha = 1 - p; g.strokeStyle = pv ? pv.c1 : f.e === 'phys' ? '#fff' : col; g.fillStyle = pv ? pv.c2 : f.e === 'phys' ? 'rgba(255,255,255,.3)' : col;

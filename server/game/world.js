@@ -88,7 +88,7 @@ export class World {
       if (s.ws.bufferedAmount > 512 * 1024) continue; // slow link: skip this snapshot instead of piling up data (the next one supersedes it)
       const snap = z.snapshot(p);
       const now = z.now; const cds = {}; for (const id of p.ch.skills.slots) if (id && p.cds[id] > now) cds[id] = Math.round(p.cds[id] - now);
-      s.send({ t: 's', me: { id: p.id, x: Math.round(p.x), y: Math.round(p.y), hp: Math.round(p.hp), mhp: p.maxHp, sp: Math.round(p.sp), msp: p.maxSp, cds, g: p.gauge || null, alt: p.altMode ? 1 : 0, sh: p.shield ? Math.round(p.shield.amt) : 0, dead: p.dead ? 1 : 0, inv: p.invertUntil > z.now ? 1 : 0, bm: Object.keys(p.buffMods).length ? p.buffMods : null, raid: p.ch.raid && z.kind === 'slum' ? this.raidHud(p.ch, z) : null }, ...snap, fx });
+      s.send({ t: 's', me: { id: p.id, x: Math.round(p.x), y: Math.round(p.y), hp: Math.round(p.hp), mhp: p.maxHp, sp: Math.round(p.sp), msp: p.maxSp, cds, g: p.gauge || null, alt: p.altMode ? 1 : 0, sh: p.shield ? Math.round(p.shield.amt) : 0, dead: p.dead ? 1 : 0, bm: Object.keys(p.buffMods).length ? p.buffMods : null, raid: p.ch.raid && z.kind === 'slum' ? this.raidHud(p.ch, z) : null }, ...snap, fx });
     }
   }
   // ---------- sessions
