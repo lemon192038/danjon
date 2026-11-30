@@ -178,6 +178,7 @@ export class Zone {
     else this.world.onFighterDied(this, t);
   }
   onBossKilled(b) {
+    if (b.throne) return this.world.throne.onBossKilled(this, b); // ボスの玉座: its own clear / save flow (not a dungeon floor)
     if (b.calamity) return this.world.big.onCalamityKilled(this, b);
     if (!this.map.stairs) return;
     this.map.stairsOpen = true; const [sx, sy] = this.map.stairs; this.map.tiles[sy * this.map.w + sx] = T.STAIRS;

@@ -109,6 +109,7 @@ function pickTarget(zone, m, now) {
 }
 
 export function monsterTick(zone, m, now, dt) {
+  if (m.throne) return zone.world.throne?.bossTick(zone, m, now, dt); // ボスの玉座: the boss follows its own rule, immune to control effects
   if (!m.canAct(now)) { m.vx = m.vy = 0; return; }
   if (m.machina && !m.machina.hostile) return zone.world.machina?.passive(zone, m, now);
   if (m.action && m.action.until > now) { if (m.action.lockMove) { m.vx = m.vy = 0; } return; }

@@ -36,6 +36,7 @@ import { Explore } from './explore.js';
 import { Society } from './society.js';
 import { Grand } from './grand.js';
 import { Pvp } from './pvp.js';
+import { Throne } from './throne.js';
 import { morphMenu, morphView, bossFactor } from './morph.js';
 import { isChrono as chronoOk, switchStyle as chronoStyle } from './chrono.js';
 import { STORY_NPCS } from '../../shared/data/sagas.js';
@@ -53,7 +54,7 @@ export class World {
     this.market = new Market(store.worldState()?.market); this.events = new EventEngine(this, store.worldState()?.events); this.orgs = new Orgs(this, store.worldState()?.orgs); this.sev = new SlumEvents(this); this.sev.place(this.zones.get('gravel')); this.duels = new Duels(this); this.duels.placeGuide(this.zones.get('arcelia')); this.slum = new Slum(this); this.hideout = new Hideout(this);
     this.spells = new Spells(this); this.big = new BigEvents(this); this.library = new Library(this); this.cev = new CityEvents(this); this.cev.place(this.zones); this.machina = new Machina(this); this.machina.decorate(this.zones); this.explore = new Explore(this); this.explore.decorate(this.zones); this.big.decorate(this.zones);
     this.npcs = new NpcManager(this, store.worldState()); this.econ = new Econ(this, store.worldState()?.econ); this.home = { decorate: (z, ch) => this.econ.decorate(z, ch) };
-    this.story = new StoryNpcs(this); this.society = new Society(this); this.grand = new Grand(this); this.pvp = new Pvp(this); this.society.place(this.zones);
+    this.story = new StoryNpcs(this); this.society = new Society(this); this.grand = new Grand(this); this.pvp = new Pvp(this); this.throne = new Throne(this); this.society.place(this.zones);
     this.last = Date.now();
     this.timers = [setInterval(() => this.step(), TICK_MS), setInterval(() => this.npcs.abstractTick(), 1000), setInterval(() => this.saveAll(), 30000)];
   }
@@ -258,7 +259,7 @@ export class World {
       if (weaponHistory(ch, { kill: true, fam: m.fam }, notify)) this.unnamedArms(s);
       ch.gold += Math.round(m.gold * (1 + (mods.gold || 0))); ch.progress.kills++; s.dirty = true; ch.progress.famKills[m.fam] = (ch.progress.famKills[m.fam] || 0) + 1;
       const floor = z.floor || Math.round((m.level || 1) * 0.8);
-      const loot = z.kind === 'slum' ? [] : rollLoot({ floor, diff: z.diff || 'NORMAL', boss: false, luck: mods.drop ? mods.drop * 0.03 : 0, preferWt: f.wt.id });
+      const loot = z.kind === 'slum' || z.throne ? [] : rollLoot({ floor, diff: z.diff || 'NORMAL', boss: false, luck: mods.drop ? mods.drop * 0.03 : 0, preferWt: f.wt.id });
       if (loot.length) z.dropLoot(f, m.x, m.y, loot);
       this.questCheck(s, { kind: 'kill', fam: m.fam }); this.sev.onKill(s, m); this.grand.onKill(s, m, z); this.guilds.event(s, { kind: 'kill', fam: m.fam, elite: !!m.elite }); this.econ.monsterMat(s, m); this.spells.dropFor(s, z, m); this.cev.onKill(s, m, f); this.machina.onKilled(s, m); this.society.onKill(s, m, z); if (this.big.bmActive() && Math.random() < 0.03) { addItem(ch, { kind: 'mat', ref: 'moonShard', n: 1 }); this.note(s, { t: 'msg', v: '月影の欠片を手に入れた' }); } this.econ.requestKill(s, m.fam); this.econ.storyEvent(s, { kind: 'kill', fam: m.fam });
     }
@@ -423,7 +424,7 @@ export class World {
       case 'in': a.input = { mx: clampN(m.mx), my: clampN(m.my), atk: !!m.atk, spc: !!m.spc }; a.autoAim = !!m.au; if (Number.isFinite(m.ax) && Number.isFinite(m.ay)) { a.aimX = m.ax; a.aimY = m.ay; } else { a.aimX = a.aimY = null; } break;
       case 'dodge': a.dodge(a.zone, clampN(m.dx), clampN(m.dy)); break;
       case 'heavy': { if (a.dead) break; if (Number.isFinite(m.ax) && Number.isFinite(m.ay) && a.canAct(a.zone.now) && !a.action) { a.facing = Math.atan2(m.ay - a.y, m.ax - a.x); } const r = a.heavy(a.zone); if (r !== 'ok') s.send({ t: 'skillfail', i: -1, r }); break; }
-      case 'skill': { const id = s.ch.skills.slots[m.i | 0]; if (!id || a.dead) break; if (!knownSkills(s.ch).includes(id)) break; const tx = Number.isFinite(m.tx) ? m.tx : undefined, ty = Number.isFinite(m.ty) ? m.ty : undefined; if (tx !== undefined && ty !== undefined && (tx !== a.x || ty !== a.y) && a.canAct(a.zone.now)) { a.facing = Math.atan2(ty - a.y, tx - a.x); a.aimX = tx; a.aimY = ty; } const r = a.useSkill(id, a.zone, { tx, ty }); if (r !== 'ok') s.send({ t: 'skillfail', i: m.i, r }); break; }
+      case 'skill': { const id = s.ch.skills.slots[m.i | 0]; if (!id || a.dead) break; if (this.throne.blocksSkill(a)) { s.send({ t: 'skillfail', i: m.i | 0, r: 'blank' }); s.send({ t: 'toast', v: '白紙の領域ではスキルが使えない' }); break; } if (!knownSkills(s.ch).includes(id)) break; const tx = Number.isFinite(m.tx) ? m.tx : undefined, ty = Number.isFinite(m.ty) ? m.ty : undefined; if (tx !== undefined && ty !== undefined && (tx !== a.x || ty !== a.y) && a.canAct(a.zone.now)) { a.facing = Math.atan2(ty - a.y, tx - a.x); a.aimX = tx; a.aimY = ty; } const r = a.useSkill(id, a.zone, { tx, ty }); if (r !== 'ok') s.send({ t: 'skillfail', i: m.i, r }); break; }
       case 'potion': { const ref = String(m.ref || ''); const ch2 = s.ch; const it = ch2.inventory.find(i => i.ref === ref && i.n > 0 && (i.kind === 'potion' || ITEMS[i.ref]?.use)); if (!it || a.dead || (a.potCd || 0) > a.zone.now) break;
         const u = ITEMS[ref]?.use; if (u?.ret && a.zone.kind !== 'dungeon') { s.send({ t: 'err', v: 'ダンジョン内で使えます' }); break; }
         a.potCd = a.zone.now + 3000; it.n--; if (it.n <= 0) ch2.inventory = ch2.inventory.filter(i => i !== it); const k = 1 + (a.stats.mods.potion || 0);
@@ -550,6 +551,7 @@ export class World {
       case 'train': return this.explore.trainAct(s, m);
       case 'soc': return this.society.menu(s, m);
       case 'pvp': return this.pvp.menu(s, m);
+      case 'throne': return this.throne.menu(s, m);
       case 'chrono': { if (!chronoOk(a)) return; if (m.do === 'style') return chronoStyle(a.zone, a); if (m.do === 'collapse') { a.action = a.action?.type === 'attack' ? null : a.action; const r = a.useSkill('chr_collapse', a.zone, {}); if (r !== 'ok' && r !== 'form') err('今は発動できない'); } return; }
       case 'morph': return m.do ? morphMenu(s, m) : s.send({ t: 'open', service: 'morph', data: morphView(s) });
       case 'mapless': return this.explore.readMapless(s, m.id);

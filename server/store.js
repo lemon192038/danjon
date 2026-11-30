@@ -60,16 +60,17 @@ const memoryBackend = { async load() {}, async writeMany(table, items) { for (co
 const backend = () => (cfg.memory ? memoryBackend : cfg.url && cfg.key ? supabaseBackend : fileBackend);
 
 // ---------- write-behind queue (coalesces repeated saves of the same record; failed writes are retried with backoff)
-const pending = new Map(); let flushing = null, failures = 0, retryAt = 0;
+const pending = new Map(), inflight = new Set(); let flushing = null, failures = 0, retryAt = 0;
 function queue(table, id, data) { if (cfg.readOnly) return; pending.set(table + ':' + id, { table, id, json: JSON.stringify(data) }); }
 async function flushOnce() {
-  const items = [...pending.values()]; pending.clear();
+  const items = [...pending.values()]; pending.clear(); for (const it of items) inflight.add(it.table + ':' + it.id);
   const byTable = new Map(); for (const it of items) { if (!byTable.has(it.table)) byTable.set(it.table, []); byTable.get(it.table).push(it); }
   let ok = true;
   for (const [table, list] of byTable) {
     try { await backend().writeMany(table, list.map(it => ({ id: it.id, data: JSON.parse(it.json) }))); }
     catch (e) { ok = false; console.error('[store]', e.message); for (const it of list) if (!pending.has(it.table + ':' + it.id)) pending.set(it.table + ':' + it.id, it); }
   }
+  for (const it of items) inflight.delete(it.table + ':' + it.id);
   if (ok) failures = 0; else { failures++; retryAt = Date.now() + Math.min(60000, 2000 * 2 ** Math.min(failures, 5)); }
 }
 function flush(force = false) {
@@ -92,6 +93,14 @@ export const store = {
     console.log(`[store] ${this.backend}${cfg.readOnly ? ' (read-only)' : ''}: ${cache.accounts.size} accounts, ${cache.chars.size} characters`);
   },
   flush, pendingCount: () => pending.size,
+  get readOnly() { return !!cfg.readOnly; },
+  // true once the latest queued version of this record has been written to the backend (forces a flush, a few tries);
+  // false while it is still pending / failed, and always false when writes are disabled (read-only)
+  async confirmSaved(table, id, tries = 3) {
+    if (cfg.readOnly) return false; const k = table + ':' + id; const done = () => !pending.has(k) && !inflight.has(k);
+    for (let i = 0; i < tries && !done(); i++) await (flushing || flush(true));
+    return done();
+  },
   async drain(tries = 5) { for (let i = 0; i < tries && (pending.size || flushing); i++) await (flushing || flush(true)); return pending.size === 0; },
   // sessions survive a restart of the Cloudflare Durable Object (Node keeps them in memory only, as before)
   restoreTokens(entries) { for (const [t, acc] of entries) if (cache.accounts.has(acc)) tokens.set(t, acc); },
