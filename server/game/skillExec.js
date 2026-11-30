@@ -3,6 +3,7 @@ import { dealDamage, inShape, isTip } from './combat.js';
 import { command } from './mechanics.js';
 import { morphEff } from './morph.js';
 import { chronoEff } from './chrono.js';
+import { armBeam } from './robotarm.js';
 import { ELEMENTS } from '../../shared/constants.js';
 
 const NEG = ['burn', 'freeze', 'shock', 'bleed', 'poison', 'stun', 'slow', 'curse', 'fear', 'bind', 'armorbreak', 'sleep', 'silence', 'stop'];
@@ -20,7 +21,7 @@ export function meleeHit(zone, a, sh, opt, now, origin) {
     dealDamage(zone, a, t, { ...opt, tip: isTip(sh, o, t), ang: Math.atan2(t.y - o.y, t.x - o.x) }, now);
     hit.push(t);
   }
-  zone.fx({ t: 'sh', id: a.id, v: opt.vfx, s: sh.s, x: Math.round(o.x), y: Math.round(o.y), a: +o.a.toFixed(2), r: sh.r || 0, l: sh.l || 0, w: sh.w || 0, ar: sh.a || 0, d: sh.d || 0, e: opt.el || a.weaponEl || 'phys', k: a.visKey });
+  if (!opt.noFx) zone.fx({ t: 'sh', id: a.id, v: opt.vfx, s: sh.s, x: Math.round(o.x), y: Math.round(o.y), a: +o.a.toFixed(2), r: sh.r || 0, l: sh.l || 0, w: sh.w || 0, ar: sh.a || 0, d: sh.d || 0, e: opt.el || a.weaponEl || 'phys', k: a.visKey });
   if (opt.pull > 0 && sh.s !== 'proj') for (const t of hit) zone.push(t, (o.x - t.x) * 0.25, (o.y - t.y) * 0.25);
   return hit;
 }
@@ -124,6 +125,7 @@ function execOne(zone, a, e, ctx, lvM, el, now) {
     case 'cmd': command(zone, a, e, lvM, now); break;
     case 'morph': morphEff(zone, a, e, lvM, now); break;
     case 'chrono': chronoEff(zone, a, e, lvM, ctx, now); break;
+    case 'armbeam': armBeam(zone, a, { ...e, m: e.m * lvM, isSkill: 1 }, now); break;
     case 'summon': {
       const pw = (e.m || 0.4) * lvM * (1 + (a.stats.mods.summonPower || 0));
       for (let i = 0; i < (e.n || 1); i++) zone.spawnSummon(a, e.kind, e.dur, pw, e.el);

@@ -267,7 +267,7 @@ export class Zone {
     if (p.wt?.morph) morphTick(this, p, now);
     if (p.chrono) chronoTick(this, p, now);
     const inp = p.input || {};
-    if (p.aimX != null && (!p.action || p.action.type === 'attack' || p.action.type === 'aim' || p.action.type === 'charge' || p.action.type === 'channel' || p.action.type === 'guard' || p.action.type === 'iai' || p.action.type === 'breath' || p.action.type === 'drill' || p.action.type === 'barrage')) {
+    if (p.aimX != null && (!p.action || p.action.type === 'attack' || p.action.type === 'aim' || p.action.type === 'charge' || p.action.type === 'channel' || p.action.type === 'guard' || p.action.type === 'iai' || p.action.type === 'breath' || p.action.type === 'drill' || p.action.type === 'barrage' || p.action.type === 'armbeam')) {
       const lock = p.autoAim && p.action?.type === 'attack' ? p.lockTarget(this, false) : null;
       if (lock) p.facing = Math.atan2(lock.y - p.y, lock.x - p.x);
       else if (!(p.action?.type === 'attack' && now > p.action.hitAt)) p.facing = Math.atan2(p.aimY - p.y, p.aimX - p.x);
@@ -429,8 +429,8 @@ export class Zone {
     if (a.kind === 'player' || a.kind === 'npc' || a.kind === 'duelist') { d.look = a.ch.look; d.wt = a.wt.id; d.wr = a.weapon?.rar || 1; d.job = a.ch.job; d.wn = a.weapon?.name; const I = a.weapon?.ident; if (I) { d.wv = I.variant; d.wl = I.look; } if (a.wt?.morph && a.ch?.progress.morph) d.fac = Object.values(a.ch.progress.morph.build || {}); }
     else if (a.kind === 'monster') { d.sprite = a.sprite; d.fam = a.fam; d.el = a.el; d.boss = !!a.boss; d.elite = !!a.elite; d.affix = a.affixNames || null; if (a.faction) d.fac = a.faction; if (a.img) d.img = a.img; }
     else if (a.kind === 'resident' || a.kind === 'slumnpc') { d.look = a.look; d.job = a.job; if (a.faction) d.fac = a.faction; }
-    if (this.masq && (a.kind === 'player' || a.kind === 'duelist')) { d.name = '仮面の闘士'; d.look = { ...d.look, outfit: 5, hairColor: 9 }; d.mask = 1; d.job = null; } // identities hidden, appearance unified
     else { d.sk = a.sumKind; d.look = a.look; d.wt = a.owner?.wt?.id; }
+    if (this.masq && (a.kind === 'player' || a.kind === 'duelist')) { d.name = '仮面の闘士'; d.look = { ...d.look, outfit: 5, hairColor: 9 }; d.mask = 1; d.job = null; } // identities hidden, appearance unified
     return d;
   }
 }

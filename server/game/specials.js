@@ -3,6 +3,7 @@ import { meleeHit, spawnProj, execEffects } from './skillExec.js';
 import { puppetPress } from './mechanics.js';
 import { MORPH_SPECIAL, morphKill } from './morph.js';
 import { dealDamage } from './combat.js';
+import { armBeam } from './robotarm.js';
 const opt = (m, x = {}) => ({ m, st: 3, ...x });
 const ready = (a, now, cd) => { if ((a.spCd || 0) > now) return false; a.spCd = now + cd; return true; };
 const buff = (a, mods, dur) => a.addBuff(mods, dur, 'special');
@@ -21,6 +22,7 @@ const chargeH = { press: (z, a, s, now) => { a.action = { type: 'charge', t0: no
   } };
 
 export const SPECIALS = {
+  frontBeam: { press: (z, a, s, now) => { if (ready(a, now, s.cd)) armBeam(z, a, s, now); } }, // ロボットアーム
   guard: { ...hold(0.6), release: (z, a, s, now) => { if (a.action?.holdSpecial && now - (a.action.t0 || now) < 0) a.action = null; if (a.action?.holdSpecial) { a.action = null; if (ready(a, now, 1500)) { meleeHit(z, a, { s: 'arc', r: 28, a: 90 }, opt(s.bash, { st: 5, kb: 50, status: ['stun', 0.25, 800] }), now); } } } },
   charge: chargeH,
   iai: { press: (z, a, s, now) => { a.action = { type: 'iai', t0: now, holdSpecial: true, moveMul: 0.5, until: now + 99999 }; z.fx({ t: 'stance', id: a.id, d: 800 }); },

@@ -187,7 +187,7 @@ function predict(dt) {
   const me = state.me, sv = state.meServer, z = state.zone; if (!sv || !state.self) return;
   const moving = Math.hypot(state.input.mx || 0, state.input.my || 0) > 0.05;
   const act = state.meEnt?.act; const flags = state.meEnt?.flags || 0;
-  let mm = !act || act === 'skillAnim' ? 1 : act === 'attack' ? 0.3 : ['guard', 'charge', 'aim', 'iai', 'spin', 'drill', 'rev', 'barrage', 'breath', 'channel'].includes(act) ? 0.4 : 0;
+  let mm = !act || act === 'skillAnim' ? 1 : act === 'armbeam' ? 0.6 : act === 'attack' ? 0.3 : ['guard', 'charge', 'aim', 'iai', 'spin', 'drill', 'rev', 'barrage', 'breath', 'channel'].includes(act) ? 0.4 : 0;
   if (sv.dead || (flags & 8) || (flags & 16)) mm = 0;
   if (moving && mm > 0) {
     const l = Math.max(1, Math.hypot(state.input.mx, state.input.my)); const spd = 82 * (state.self.d.move || 1) * (1 + (sv.bm?.move || 0)) * mm;

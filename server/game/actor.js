@@ -6,6 +6,7 @@ import { WT_BY_ID, categoryOf } from '../../shared/data/weaponTypes.js';
 import { DATA, dataAccess } from '../data.js';
 import { meleeHit, spawnProj, execEffects } from './skillExec.js';
 import { SPECIALS, onAttackHook } from './specials.js';
+import { armGrab } from './robotarm.js';
 import { circleFor } from '../../shared/data/circles.js';
 import { morphMods, morphCombo, morphDodge, skillBlock } from './morph.js';
 import { isChrono, chronoMods, chronoCombo, chronoStep, switchStyle, isTimeFrozen } from './chrono.js';
@@ -116,7 +117,7 @@ export class Fighter extends Actor {
       if (this.wt.special.type === 'boltSwap') { const md = this.boltMode || 0; sh = { ...step, pierce: md === 0 ? 3 : 0, aoe: md === 1 ? 40 : 0 }; if (md === 2) o.status = ['bind', 0.8, 1500]; }
       spawnProj(zone, this, sh, o, this.facing, now);
     } else {
-      hitList = meleeHit(zone, this, step, o, now);
+      hitList = meleeHit(zone, this, step, o, now); if (step.grab) armGrab(zone, this, hitList, step.grab, now);
       if (this.demonUntil > now) meleeHit(zone, this, { s: 'circle', r: 60 }, { ...o, m: o.m * 0.4, el: 'dark' }, now);
       if (step.echo) zone.schedule(now + step.echo, () => meleeHit(zone, this, step, { ...o, m: o.m * 0.5 }, zone.now));
     }

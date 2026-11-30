@@ -193,6 +193,7 @@ export function weaponSprite(vis, rarCol) {
     case 'cannon': { px(0, cy - 3, 18, 6, col); px(16, cy - 4, 4, 8, dk); px(0, cy - 3, 18, 1, shade(col, 1.3)); break; }
     case 'staff': { const len = vis.len || 22; px(0, cy - 1, len, 2, col); px(len - 1, cy - 3, 4, 6, vis.gem || '#f0f'); px(len, cy - 2, 2, 2, '#fff'); if (vis.strings) for (let i = 0; i < 3; i++) px(len - 2, cy + 3 + i * 2, 1, 6, '#ddd6'); break; }
     case 'book': { px(2, cy - 5, 11, 10, col); px(3, cy - 4, 9, 8, shade(col, 1.4)); px(7, cy - 5, 1, 10, dk); break; }
+    case 'arms': { px(1, cy - 4, 5, 4, dk); px(1, cy - 4, 5, 1, lt); px(6, cy - 5, 3, 1, col); px(6, cy - 1, 3, 1, col); px(3, cy - 3, 1, 1, glow || '#60c8ff'); px(1, cy + 2, 5, 4, dk); px(1, cy + 2, 5, 1, lt); px(6, cy + 1, 3, 1, col); px(6, cy + 5, 3, 1, col); px(3, cy + 3, 1, 1, glow || '#60c8ff'); break; }
     case 'orb': { const r = vis.big ? 6 : 4; g.fillStyle = col; g.beginPath(); g.arc(8, cy, r, 0, 7); g.fill(); px(6, cy - r + 1, 2, 2, '#fff'); break; }
     case 'stone': { px(4, cy - 4, 8, 8, col); px(6, cy - 2, 4, 1, glow || '#8ff'); px(7, cy - 3, 1, 5, glow || '#8ff'); break; }
     case 'shelf': { px(0, cy - 8, 12, 16, col); for (let k = 0; k < 3; k++) { px(1, cy - 7 + k * 5, 10, 4, ['#a03030', '#3050a0', '#30803a'][k]); } break; }

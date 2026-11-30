@@ -21,7 +21,7 @@ const press = (z, p) => { p.special('press', z); z.tick(50); p.special('release'
 const swing = (z, p, m, n = 40) => { let d = 0; p.x = 200; p.y = 200; p.facing = 0; m.x = 228; m.y = 200; const of = z.fx.bind(z); z.fx = o => { if (o.t === 'dmg' && !o.a) d += o.v; of(o); }; for (let i = 0; i < n; i++) { if (i % 8 === 0) { p.x = 200; p.y = 200; p.facing = 0; m.x = 228; m.y = 200; } p.input = { atk: true }; p.aimX = m.x; p.aimY = m.y; z.tick(50); } p.input = {}; for (let i = 0; i < 10; i++) z.tick(50); z.fx = of; return d; };
 
 test('106 weapon types; 20 transformation types are their own category and selectable', () => {
-  assert.equal(WEAPON_TYPES.length, 106); for (const T of MORPH_TYPES) { assert.equal(categoryOf(T.id).id, 'morph'); assert.equal(DATA.wtWeapons.get(T.id).length, 100); assert.equal(DATA.formSkills.get(T.id).length, 6); }
+  assert.equal(WEAPON_TYPES.length, 107); for (const T of MORPH_TYPES) { assert.equal(categoryOf(T.id).id, 'morph'); assert.equal(DATA.wtWeapons.get(T.id).length, 100); assert.equal(DATA.formSkills.get(T.id).length, 6); }
   assert.equal(new Set(MORPH_TYPES.map(t => t.res.key)).size, 20, 'every type has its own resource');
 });
 

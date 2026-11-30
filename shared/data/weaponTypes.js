@@ -313,3 +313,12 @@ for (const M of MORPH_TYPES) { const s0 = M.species[0]; const k = n => ({ ...ATK
     special: { type: 'morph' }, scale, good: Object.keys(scale).slice(0, 2), weak: [], elem: els, status: els.map(e => STAT_OF[e]).filter(Boolean).slice(0, 2),
     pros: `${M.partial}→${M.half}→完全変身。形態ごとに攻撃・移動・回避が変わる（資源：${M.res.name}）`, cons: `${M.res.name}が無いと半変身・完全変身できない`, vis: { k: 'core', col: MORPH_VIS[M.theme], glow: MORPH_VIS[M.theme], theme: M.theme } });
   WT_BY_ID[M.id] = WEAPON_TYPES[WEAPON_TYPES.length - 1]; STARTER_WEAPON_TYPES.push(M.id); }
+// ───── 特殊武器（id 107）: appended; the types above are unchanged ─────
+import { RA_ID, RA_BEAM } from './robotarm.js';
+WEAPON_CATEGORIES.push({ id: 'special', name: '特殊武器', range: [RA_ID, RA_ID] });
+WEAPON_TYPES.push({ id: RA_ID, key: 'robotarm', name: 'ロボットアーム', arms: true,
+  combo: [A(36, 110, 0.9, [70, 70, 130], { arm: 'R' }), A(36, 110, 0.95, [70, 70, 130], { arm: 'L' }), C(30, 0.7, [110, 120, 170], { arm: 'grab', h: 2, grab: 900 }),
+    S(28, 46, 2.3, [230, 90, 330], { arm: 'slam', st: 6, kb: 50 })],
+  dodge: 'dash', move: 1.0, special: { ...RA_BEAM }, scale: { dex: 0.6, int: 0.5, str: 0.3 }, good: ['dex', 'int'], weak: ['agi'], elem: [E.thunder, E.fire], status: ['bind', 'shock'],
+  pros: '背後に浮遊する2本の機械腕が攻撃を担当。近接の爪からビーム・ミサイルまで撃ち分ける', cons: '腕の動作分だけ攻撃の出始めがわずかに遅い', vis: { k: 'arms', col: '#a8b4c8', glow: '#60c8ff' } });
+WT_BY_ID[RA_ID] = WEAPON_TYPES[WEAPON_TYPES.length - 1]; STARTER_WEAPON_TYPES.push(RA_ID);

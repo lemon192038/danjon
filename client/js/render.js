@@ -8,6 +8,7 @@ import { drawMagicCircle } from './circles.js';
 import { identWeapon, drawWielder, drawBody, isBody } from './identity.js';
 import { MOTION, motionAngle, motionExt } from './motion.js';
 import { morphOf, drawFull, drawPartial, transitionAlpha } from './morphs.js';
+import { drawArms, drawArmBeam } from './robotarm.js';
 const IMGS = new Map(); // boss illustrations (ボスの玉座): loaded once, drawn when ready
 function bossImg(src) { let m = IMGS.get(src); if (!m) { m = new Image(); m.src = src; IMGS.set(src, m); } return m.complete && m.naturalWidth ? m : null; }
 const fxImg = k => bossImg(`/img/throne/fx/${k}.png`); // attack pictures of the throne bosses
@@ -51,6 +52,7 @@ export class Renderer {
     const now = this.time; const E = id => ents.get(id);
     switch (f.t) {
       case 'sh': { const pv = f.v ? vfxProfile(f.v, f.e !== 'phys' ? f.e : null) : null; this.fx.push({ k: 'shape', ...f, pv, t0: now, dur: (f.s === 'beam' ? 220 : f.s === 'circle' ? 260 : 180) * (pv ? 1.7 : 1) }); if (pv) { const rad = f.r || f.l || 30; const o = f.s === 'slam' ? { x: f.x + Math.cos(f.a) * f.d, y: f.y + Math.sin(f.a) * f.d } : f; motifParticles(this, pv, o.x, o.y, rad, f.a, f.s === 'arc' ? f.ar * Math.PI / 180 : f.s === 'thrust' || f.s === 'beam' ? 0.3 : Math.PI * 2); if (pv.motif === 'lightning' || pv.motif === 'pillars') for (let i = 0; i < 3; i++) this.fx.push({ k: pv.motif === 'lightning' ? 'bolt' : 'pillar', x: o.x + Math.cos(f.a) * rad * Math.random(), y: o.y + Math.sin(f.a) * rad * Math.random(), e: f.e, c: pv.c2, t0: now + i * 40, dur: 260 }); } } if (f.s === 'slam') this.ring(f.x + Math.cos(f.a) * f.d, f.y + Math.sin(f.a) * f.d, f.r, f.e); break;
+      case 'armbeam': { const e = E(f.id); if (e) this.fx.push({ k: 'armbeam', ent: e, ...f, x: e.x, y: e.y, t0: now, dur: f.c + f.d + 500 }); break; }
       case 'tele': this.fx.push({ k: 'tele', ...f, pv: f.v ? vfxProfile(f.v, f.e !== 'phys' ? f.e : null) : null, t0: now, dur: f.d }); if (f.img) this.fx.push({ k: 'thimg', ...f, t0: now + f.d, dur: 380 }); break;
       case 'boom': if (f.v) { const pv = vfxProfile(f.v, f.e !== 'phys' ? f.e : null); motifParticles(this, pv, f.x, f.y, f.r); this.fx.push({ k: 'sigil', x: f.x, y: f.y, r: f.r * 1.1, pv, t0: now, dur: 500 }); }
         this.ring(f.x, f.y, f.r, f.e); for (let i = 0; i < Math.min(30, f.r); i++) this.part(f.x, f.y, ec(f.e), 40 + Math.random() * 60, 500); this.fx.push({ k: 'flash', x: f.x, y: f.y, r: f.r * 1.4, e: f.e, t0: now, dur: 300 }); if (this.settings.shake) this.shake = Math.max(this.shake, Math.min(6, f.r / 12)); break;
@@ -196,7 +198,7 @@ export class Renderer {
       const wt = WT_BY_ID[d.wt]; const wcol = RARITIES[d.wr || 1]?.color;
       g.translate(x, y + air);
       const flip = dir === 2 && c < 0;
-      const drawW = () => { if (!wt) return; const wsp = d.wl ? identWeapon(weaponSprite(wt.vis, wcol), d.wl, e.flags & 4096, wcol) : weaponSprite(wt.vis, wcol); const ang = this.weaponAngle(e, now, wt); const MP = MOTION[d.wv]; const atkOn = e.atk && now - e.atk.t0 < e.atk.dur;
+      const drawW = () => { if (!wt || wt.arms) return; const wsp = d.wl ? identWeapon(weaponSprite(wt.vis, wcol), d.wl, e.flags & 4096, wcol) : weaponSprite(wt.vis, wcol); const ang = this.weaponAngle(e, now, wt); const MP = MOTION[d.wv]; const atkOn = e.atk && now - e.atk.t0 < e.atk.dur;
         if (MP?.trail && atkOn) for (let k = 1; k <= MP.trail; k++) { g.save(); g.globalAlpha *= 0.28 / k; g.translate(flip ? -3 : 3, -9); g.rotate(this.weaponAngle(e, now - k * 28, wt)); g.drawImage(wsp, -2 + this.weaponExt(e, now - k * 28), -12); g.restore(); }
         g.save(); g.translate(flip ? -3 : 3, -9); g.rotate(ang); const ext = this.weaponExt(e, now); if (MP?.glow && atkOn) { g.shadowColor = MP.glow; g.shadowBlur = 8; } g.drawImage(wsp, -2 + ext, -12); if (MP?.ghost && atkOn) { g.globalAlpha *= 0.3; g.drawImage(wsp, 2 + ext, -15); } g.restore(); };
       const MM = morphOf(d, e.flags); if (MM && e.mSt !== MM.st) { if (e.mSt != null) { e.mTrans = { from: e.mSt, to: MM.st, t0: now }; for (let k = 0; k < 26; k++) this.part(x, y - 10, k % 2 ? MM.sp.col : '#ffffff', 70, 550, true); } e.mSt = MM.st; }
@@ -204,10 +206,10 @@ export class Renderer {
       if (fullA > 0) { g.save(); g.globalAlpha *= fullA; if (Math.cos(e.facing) < 0) g.scale(-1, 1); const sc = TR ? 0.55 + 0.45 * (TR.to === 3 ? TR.p : 1 - TR.p) : 1; g.scale(sc, sc); if (e.dodgeAt && now - e.dodgeAt < 250) g.scale(1.25, 0.8); if (e.flags & 16) g.translate(-3, 0);
         drawFull(g, MM, e, now, d.fac); if (flash) { g.globalCompositeOperation = 'source-atop'; g.fillStyle = 'rgba(255,255,255,.7)'; g.fillRect(-30, -50, 60, 55); } g.restore(); }
       const ga0 = g.globalAlpha; if (humanA > 0.01) { g.globalAlpha *= humanA;
-      if (dir === 1) drawW();
+      if (dir === 1) drawW(); if (wt?.arms) drawArms(g, e, d, now, 'back');
       g.save(); if (flip) g.scale(-1, 1); if (e.dodgeAt && now - e.dodgeAt < 250) { g.rotate((now - e.dodgeAt) / 250 * TAU * (flip ? -1 : 1) * 0.5); }
       g.drawImage(spr, -8, -22); if (MM && MM.st >= 1 && MM.st <= 2) drawPartial(g, MM, MM.st); if (d.mask && dir !== 1) { g.fillStyle = '#efe8d8'; g.fillRect(-5, -18, 10, 4); g.fillStyle = '#1a1a1a'; g.fillRect(-3, -17, 2, 1); g.fillRect(1, -17, 2, 1); } if (flash) { g.globalCompositeOperation = 'source-atop'; g.fillStyle = 'rgba(255,255,255,.8)'; g.fillRect(-8, -22, 16, 24); } g.restore();
-      if (dir !== 1) drawW();
+      if (dir !== 1) drawW(); if (wt?.arms) drawArms(g, e, d, now, 'front');
       if (d.wl) drawWielder(g, d.wl, e.flags, now);
       if (e.flags & 4) { g.strokeStyle = 'rgba(140,200,255,.8)'; g.beginPath(); g.arc(Math.cos(e.facing) * 6, Math.sin(e.facing) * 6 - 8, 9, e.facing - 1, e.facing + 1); g.stroke(); }
       if (e.flags & 2048 || (e.stanceAt && now - e.stanceAt < 500)) { g.strokeStyle = `rgba(255,255,200,${0.5 + Math.sin(now / 50) * 0.3})`; g.beginPath(); g.arc(0, -10, 12, 0, TAU); g.stroke(); }
@@ -260,6 +262,7 @@ export class Renderer {
     g.restore();
   }
   drawFx(f, ox, oy, now) {
+    if (f.k === 'armbeam') return drawArmBeam(this, this.g, f, ox, oy, now);
     if (f.k === 'thimg') { if (now < f.t0) return; const im = fxImg(f.img); if (im) { const g = this.g; g.save(); g.translate(ox, oy); drawShapeImg(g, f, im, 1 - (now - f.t0) / f.dur); g.restore(); g.globalAlpha = 1; } return; } // the attack lands
     const g = this.g; const p = (now - f.t0) / f.dur; const col = ec(f.e); g.save(); g.translate(f.x + ox, f.y + oy);
     if (f.k === 'shape') {

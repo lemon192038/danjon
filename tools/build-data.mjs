@@ -9,6 +9,8 @@ import { buildJobs } from './gen/jobs.mjs';
 import { buildEventJobs } from './gen/eventjobs.mjs';
 import { morphNames, morphSkills } from './gen/morph.mjs';
 import { MORPH_BY_ID } from '../shared/data/morph.js';
+import { RA_ID, RA_SKILLS, RA_WEAPONS } from '../shared/data/robotarm.js';
+import { robotArmSkill } from './gen/robotarm.mjs';
 import { buildSpells } from './gen/spells.mjs';
 import { buildLevelSkills, FAMILIES, BOSS_ARCHETYPES, DUNGEONS } from './gen/content.mjs';
 
@@ -19,6 +21,7 @@ fs.mkdirSync(path.join(OUT, 'types'), { recursive: true });
 const weaponNames = parseLists('data/source/weapon_names.md');
 const skillNames = parseLists('data/source/weapon_type_skill_names.md');
 skillNames.set(39, fs.readFileSync('data/source/tonfa_skill_names.txt', 'utf8').split(/\r?\n/).filter(Boolean));
+skillNames.set(RA_ID, RA_SKILLS); weaponNames.set(RA_ID, RA_WEAPONS); // ロボットアーム
 
 const write = (f, o) => fs.writeFileSync(path.join(OUT, f), JSON.stringify(o));
 const index = { types: [], counts: {} };
@@ -27,7 +30,7 @@ for (const wt of WEAPON_TYPES) {
   const MN = MORPH_BY_ID[wt.id] && morphNames(MORPH_BY_ID[wt.id]); const sn = MN ? MN.skills : skillNames.get(wt.id), wn = MN ? MN.weapons : weaponNames.get(wt.id);
   if (!sn || sn.length !== 100) throw new Error(`skill names missing for type ${wt.id}`);
   if (!wn || wn.length !== 100) throw new Error(`weapon names missing for type ${wt.id}`);
-  const skills = sn.map((n, i) => buildWeaponTypeSkill(n, wt, i));
+  const skills = sn.map((n, i) => wt.id === RA_ID ? robotArmSkill(buildWeaponTypeSkill(n, wt, i), n, i) : buildWeaponTypeSkill(n, wt, i));
   const weapons = wn.map((n, i) => buildWeapon(n, wt, i));
   write(`types/${wt.id}.json`, { id: wt.id, skills, weapons, ...(MN ? { formSkills: morphSkills(MORPH_BY_ID[wt.id]) } : {}) });
   nSkills += skills.length; nWeapons += weapons.length;
