@@ -63,7 +63,8 @@ export class Throne {
     this.spawnBoss(az, F);
     this.world.enterZone(s, az);
     const B = az.throne.box; s.actor.x = B.cx; s.actor.y = B.y1 - 24;
-    s.send({ t: 'toast', v: `第${floor}層 ${F.name}（${THRONE_TYPES[F.type]}）`, cls: 'big' }); s.send({ t: 'chat', from: 'system', v: `【${F.name}】${F.hint}` });
+    s.send({ t: 'toast', v: `第${floor}層 ${F.name}（${THRONE_TYPES[F.type]}）`, cls: 'big' }); const D = az.throne.diff;
+    s.send({ t: 'chat', from: 'system', v: `玉座があなたを測った――体力${az.throne.bossHp.toLocaleString()}・火力×${D.dmg}・攻撃頻度×${D.rate}・ギミック×${D.cnt}（回復力 毎秒${(D.heal * 100).toFixed(1)}%・軽減${Math.round(D.dr * 100)}%）` }); s.send({ t: 'chat', from: 'system', v: `【${F.name}】${F.hint}` });
     return az;
   }
   spawnBoss(az, F, at, hpFrac = 1, extra = {}) {
@@ -151,11 +152,13 @@ function arenaBox(z) {
 
 // rule context: helpers shared by every boss
 function ctx(th, z, b, now, dt, S = b.throne.S, short = false) {
-  const T = z.throne, F = T.def, B = T.box;
+  const T = z.throne, F = T.def, B = T.box, D = T.diff || DIFF0;
   const players = [...z.players].filter(p => !p.dead);
   const c = { th, z, b, S, F, B, now, dt, players, T, short,
-    pct: k => p => Math.round(p.maxHp * k * (1 + (F.floor - 1) * 0.06)), // damage as a share of the target's max HP (level independent)
-    hurt(p, n, fixed) { if (!p || p.dead || T.done || p.invulnUntil > z.now) return; n = Math.max(1, Math.round(typeof n === 'function' ? n(p) : n)); if (!fixed) { if (p.thT !== z.now) { p.thT = z.now; p.thSum = 0; } n = Math.min(n, Math.round(p.maxHp * 0.45) - p.thSum); if (n <= 0) return; p.thSum += n; } /* no one-shots: at most 45% of max HP per moment, however many attacks overlap */ p.hp -= n; z.fx({ t: 'dmg', x: Math.round(p.x), y: Math.round(p.y - 10), v: n, c: 0, e: 'phys', a: 1 }); if (p.hp <= 0) { p.hp = 0; z.kill(p, b, z.now); } },
+    pct: k => p => Math.round(p.maxHp * k * (1 + (F.floor - 1) * 0.06) * D.dmg), // damage as a share of the target's max HP, scaled to the challenger
+    gap: ms => ms / D.rate, n: x => Math.max(1, Math.round(x * D.cnt)), frame: D.frame, D,
+    hurt(p, n, fixed) { if (!p || p.dead || T.done || p.invulnUntil > z.now) return; n = Math.max(1, Math.round(typeof n === 'function' ? n(p) : n)); if (!fixed) { n = Math.round(n * (1 - Math.min(0.6, (p.stats.dr || 0) + (p.buffMods?.dr || 0)))); if (p.shield && p.shield.until > z.now && p.shield.amt > 0) { const ab = Math.min(p.shield.amt, n); p.shield.amt -= ab; n -= ab; if (n <= 0) return; }
+      if (p.thT !== z.now) { p.thT = z.now; p.thSum = 0; } n = Math.min(n, Math.round(p.maxHp * 0.45) - p.thSum); if (n <= 0) return; p.thSum += n; } /* no one-shots: at most 45% of max HP per moment, however many attacks overlap */ p.hp -= n; z.fx({ t: 'dmg', x: Math.round(p.x), y: Math.round(p.y - 10), v: n, c: 0, e: 'phys', a: 1 }); if (p.hp <= 0) { p.hp = 0; z.kill(p, b, z.now); } },
     // telegraph a shape, resolve after `d` ms against everyone still inside (dodging = invulnerable = safe)
     tele(sh, d, dmg, e = 'phys', then) { z.fx({ t: 'tele', ...sh, d, e }); z.schedule(z.now + d, () => { if (T.done) return; for (const p of [...z.players]) if (!p.dead && inShape(sh, p.x, p.y)) { c.hurt(p, dmg); then?.(p); } }); },
     area(x, y, r, el, dur, extra = {}) { const a = { owner: b, x, y, r, until: z.now + dur, tick: 1e9, next: Infinity, opt: { el, vfx: extra.img ? 'th:' + extra.img : undefined }, e: {}, throne: true, ...extra }; z.addArea(a); return a; }, // visual only
@@ -177,24 +180,24 @@ function ctx(th, z, b, now, dt, S = b.throne.S, short = false) {
 // ── rules: one per boss. tick(c) runs every server step (20 Hz) while the boss lives; onHit(c, attacker, dmg, o) may change
 // the damage a player deals to the boss (0 = nothing gets through). c.short = running as a borrowed power of 無人の王座.
 // Effects: `img` on a telegraph / area names a picture in client/img/throne/fx (drawn instead of the plain shape).
-// Damage: hits are a share of the target's max HP, one hit never takes more than 45% (no one-shots); touching a hazard
-// (gears, beams, vanished edges) costs a fixed 100 per server frame.
-const FRAME = 100;
+// Damage: hits are a share of the target's max HP (reduced by the player's damage reduction and shields), at most 45% in one
+// moment (no one-shots); touching a hazard (gears, beams, vanished edges) costs a fixed amount per server frame (c.frame).
+// Firepower (c.pct), attack frequency (c.gap) and gimmick counts (c.n) follow the challenger's sustain: see bossDiff.
 const RULES = {
   // 1. 歯車の王: a field full of gears (red hurt on touch, blue only if you move) and several beams at once; then 10 s to strike.
   gearKing: {
     init(c) { Object.assign(c.S, { ph: 'attack', until: c.now + (c.short ? 7000 : 15000), gears: [], beams: [], spawn: c.now, beam: c.now + 2000, round: 0 }); c.announce('無数の歯車が回り始めた――耐え抜け'); },
     tick(c) {
       const { S, b, B, now, dt } = c; b.x = b.home[0]; b.y = b.home[1];
-      if (S.ph === 'rest') { b.invulnUntil = 0; if (now >= S.until) { S.ph = 'attack'; S.round++; S.until = now + (c.short ? 7000 : 15000 + S.round * 1500); S.beam = now + 1500; S.spawn = now; c.say('再起動'); } return; }
+      if (S.ph === 'rest') { b.invulnUntil = 0; if (now >= S.until) { S.ph = 'attack'; S.round++; S.until = now + (c.short ? 7000 : 15000 + S.round * 1500); S.beam = now + c.gap(1500); S.spawn = now; c.say('再起動'); } return; }
       b.invulnUntil = S.until + 50;
-      const every = Math.max(16, (760 - S.round * 120) / 20); /* 20x the gears of the first version */
-      for (let k = 0; now >= S.spawn && k < 6; k++) { S.spawn += every; if (S.gears.length >= 160) { S.spawn = now + every; break; }
+      const every = Math.max(16, (760 - S.round * 120) / (20 * c.D.cnt)); /* 20x the gears of the first version */
+      for (let k = 0; now >= S.spawn && k < 6; k++) { S.spawn += every; if (S.gears.length >= c.n(160)) { S.spawn = now + every; break; }
         const red = Math.random() < 0.45, side = Math.floor(Math.random() * 4), sp = rnd(60, 120) + S.round * 12;
         const [x, y, vx, vy] = side === 0 ? [B.x0 - 10, rnd(B.y0, B.y1), sp, rnd(-25, 25)] : side === 1 ? [B.x1 + 10, rnd(B.y0, B.y1), -sp, rnd(-25, 25)] : side === 2 ? [rnd(B.x0, B.x1), B.y0 - 10, rnd(-25, 25), sp] : [rnd(B.x0, B.x1), B.y1 + 10, rnd(-25, 25), -sp];
         S.gears.push({ a: c.area(x, y, 13, red ? 'fire' : 'water', 60000, { img: red ? 'gearR' : 'gearB' }), vx, vy, red }); }
-      if (now >= S.beam) { S.beam = now + Math.max(1500, 3200 - S.round * 500); const p = c.target(); const a0 = Math.atan2((p?.y ?? B.cy) - b.y, (p?.x ?? B.cx) - b.x);
-        const n = 3 + Math.min(2, S.round); for (let i = 0; i < n; i++) { const a = a0 + (i ? (i % 2 ? 1 : -1) * Math.ceil(i / 2) * rnd(0.35, 0.55) : rnd(-0.15, 0.15)); const sh = { ...c.line(b.x, b.y, a, 26), img: 'beam' };
+      if (now >= S.beam) { S.beam = now + c.gap(Math.max(1500, 3200 - S.round * 500)); const p = c.target(); const a0 = Math.atan2((p?.y ?? B.cy) - b.y, (p?.x ?? B.cx) - b.x);
+        const n = c.n(3 + Math.min(2, S.round)); for (let i = 0; i < n; i++) { const a = a0 + (i ? (i % 2 ? 1 : -1) * Math.ceil(i / 2) * rnd(0.35, 0.55) : rnd(-0.15, 0.15)); const sh = { ...c.line(b.x, b.y, a, 26), img: 'beam' };
           c.z.fx({ t: 'tele', ...sh, d: 900, e: 'thunder' }); S.beams.push({ sh, from: now + 900, to: now + 2100 }); } } /* several beams at once */
       for (const g of S.gears) { g.a.x += g.vx * dt / 1000; g.a.y += g.vy * dt / 1000; }
       S.gears = S.gears.filter(g => { const out = g.a.x < B.x0 - 30 || g.a.x > B.x1 + 30 || g.a.y < B.y0 - 30 || g.a.y > B.y1 + 30; if (out) g.a.until = 0; return !out; });
@@ -202,7 +205,7 @@ const RULES = {
       for (const p of c.players) { const mv = c.moved(p); let touch = false;
         for (const g of S.gears) if ((g.red || mv) && Math.hypot(p.x - g.a.x, p.y - g.a.y) < g.a.r + 5) touch = true;
         for (const x of S.beams) if (now >= x.from && inShape(x.sh, p.x, p.y)) touch = true;
-        if (touch) c.hurt(p, FRAME, true); } /* 100 per frame while touching */
+        if (touch) c.hurt(p, c.frame, true); } /* 100 per frame while touching */
       for (const x of S.beams) if (now >= x.from && !x.shown) { x.shown = true; c.z.fx({ t: 'tele', ...x.sh, d: x.to - x.from, e: 'thunder' }); }
       if (now >= S.until) { S.ph = 'rest'; S.until = now + (c.short ? 6000 : 10000); for (const g of S.gears) g.a.until = 0; S.gears = []; S.beams = []; c.announce(`歯車の王が完全に停止した！ ${c.short ? 6 : 10}秒間だけ攻撃が通る`); c.say('……'); }
     },
@@ -214,16 +217,16 @@ const RULES = {
     tick(c) {
       const { S, b, B, now } = c; b.x = b.home[0]; b.y = b.home[1]; if (now < S.next) return; const p = c.target(); if (!p) return;
       if (S.dir === 1 && c.hpf() < 0.35) { S.dir = -1; c.announce('時計が逆回りを始めた――処刑の順序が逆になる'); }
-      if (++S.n % 5 === 0) { c.announce('時間停止――針が宙に並ぶ'); S.next = now + 2200; /* needles hang around you, then all move at once */
-        const off = rnd(0, TAU); for (let i = 0; i < 10; i++) { const a = off + i * TAU / 10, R = 110; c.tele({ ...c.line(p.x + Math.cos(a) * R, p.y + Math.sin(a) * R, a + Math.PI, 16, R + 30), img: 'needle' }, 1700, c.pct(0.3), 'holy'); } return; }
+      if (++S.n % 5 === 0) { c.announce('時間停止――針が宙に並ぶ'); S.next = now + c.gap(2200); /* needles hang around you, then all move at once */
+        const off = rnd(0, TAU); const N = c.n(10); for (let i = 0; i < N; i++) { const a = off + i * TAU / N, R = 110; c.tele({ ...c.line(p.x + Math.cos(a) * R, p.y + Math.sin(a) * R, a + Math.PI, 16, R + 30), img: 'needle' }, 1700, c.pct(0.3), 'holy'); } return; }
       const h = [12, 3, 6, 9][((S.i % 4) + 4) % 4]; S.i += S.dir;
-      const gap = Math.max(800, 2000 - (1 - c.hpf()) * 1000), d = gap * 0.85; S.next = now + gap;
+      const gap = Math.max(800, 2000 - (1 - c.hpf()) * 1000), d = gap * 0.85; S.next = now + c.gap(gap);
       const dmg = c.pct(0.34); c.say(`🕐 ${h}時`);
       c.z.fx({ t: 'tele', s: 'arc', x: b.x, y: b.y, r: 40, a: { 12: -Math.PI / 2, 3: 0, 6: Math.PI / 2, 9: Math.PI }[h], ar: 20, d, e: 'holy' }); /* the hand */
       if (h === 12) c.tele({ s: 'circle', x: b.x, y: b.y, r: Math.min(B.w, B.h) * 0.4, img: 'clock' }, d, dmg, 'dark');
       else if (h === 3) c.tele(c.half(1), d, dmg, 'dark'); else if (h === 9) c.tele(c.half(-1), d, dmg, 'dark');
       else c.tele({ ...c.all(), img: 'clock' }, d, dmg, 'earth'); /* 6: floor-wide → dodge through it */
-      for (const dx of [0, rnd(-80, -40), rnd(40, 80)]) c.tele({ s: 'rect', x: p.x + dx, y: B.y0 - 10, a: Math.PI / 2, l: B.h + 20, w: 18, img: 'needle' }, d + 200, c.pct(0.22), 'fire'); /* needle strikes (vertical) */
+      for (const dx of [0, rnd(-80, -40), rnd(40, 80)].slice(0, c.n(3))) c.tele({ s: 'rect', x: p.x + dx, y: B.y0 - 10, a: Math.PI / 2, l: B.h + 20, w: 18, img: 'needle' }, d + 200, c.pct(0.22), 'fire'); /* needle strikes (vertical) */
     },
   },
   // 3. 偽りの英雄: slashes where you were, combos, clones that strike too, a ring of swords; punishes repeats and healing.
@@ -235,11 +238,11 @@ const RULES = {
       const a = c.act(p); if (a && a !== S.cur) { S.cur = a; S.same = a === S.last ? S.same + 1 : 0; S.last = a; if (S.same >= 2) { S.copy = true; c.say('その技はもう見た'); } }
       if (!a) S.cur = '';
       const ph = S.hp[p.id]; if (ph != null && p.hp - ph > p.maxHp * 0.04) { S.healed = true; c.say('癒しは許さない'); } S.hp[p.id] = p.hp;
-      if (lf < 0.66 && now >= S.clone) { S.clone = now + 7000; c.say('分身よ'); for (let i = 0; i < 3; i++) { const q = { x: p.x + rnd(-110, 110), y: p.y + rnd(-90, 90) }; c.area(q.x, q.y, 14, 'fire', 1600, { img: 'sword' });
+      if (lf < 0.66 && now >= S.clone) { S.clone = now + c.gap(7000); c.say('分身よ'); for (let i = 0; i < c.n(3); i++) { const q = { x: p.x + rnd(-110, 110), y: p.y + rnd(-90, 90) }; c.area(q.x, q.y, 14, 'fire', 1600, { img: 'sword' });
         z.schedule(now + 600, () => { const t = c.target(); if (!c.T.done && t) c.tele({ ...c.line(q.x, q.y, Math.atan2(t.y - q.y, t.x - q.x), 18, 200), img: 'slash' }, 800, c.pct(0.22), 'fire'); }); } }
-      if (lf < 0.33 && now >= S.ring) { S.ring = now + 8000; c.announce('全方位の剣'); const gap = Math.floor(rnd(0, 14));
-        for (let i = 0; i < 14; i++) { if (i === gap) continue; const an = i * TAU / 14, R = 120; c.tele({ ...c.line(p.x + Math.cos(an) * R, p.y + Math.sin(an) * R, an + Math.PI, 16, R + 20), img: 'sword' }, 1300, c.pct(0.3), 'holy'); } }
-      if (now < S.next) return; S.next = now + (lf < 0.33 ? 1000 : lf < 0.66 ? 1300 : 1700);
+      if (lf < 0.33 && now >= S.ring) { S.ring = now + c.gap(8000); c.announce('全方位の剣'); const N = c.n(14), gap = Math.floor(rnd(0, N));
+        for (let i = 0; i < N; i++) { if (i === gap) continue; const an = i * TAU / N, R = 120; c.tele({ ...c.line(p.x + Math.cos(an) * R, p.y + Math.sin(an) * R, an + Math.PI, 16, R + 20), img: 'sword' }, 1300, c.pct(0.3), 'holy'); } }
+      if (now < S.next) return; S.next = now + c.gap((lf < 0.33 ? 1000 : lf < 0.66 ? 1300 : 1700));
       const past = S.hist.find(h => h[0] >= now - 800) || [now, p.x, p.y]; const strikes = [[past[1], past[2]], [p.x + rnd(-24, 24), p.y + rnd(-24, 24)]];
       if (lf < 0.66) strikes.push([p.x + rnd(-40, 40), p.y + rnd(-40, 40)]);
       if (lf < 0.33) { const v = S.hist.length > 2 ? [p.x - S.hist[0][1], p.y - S.hist[0][2]] : [0, 0]; strikes.push([p.x + v[0] * 0.8, p.y + v[1] * 0.8]); } /* predicts your movement */
@@ -256,12 +259,12 @@ const RULES = {
       const lp = S.last[p.id] || [p.x, p.y]; const vel = [(p.x - lp[0]) * 20, (p.y - lp[1]) * 20]; S.last[p.id] = [p.x, p.y];
       if (now < S.next) return; const pats = ['aimed', 'circle', 'spiral', 'aimed', 'volley']; const k = pats[S.pat++ % pats.length]; const dmg = c.pct(0.22);
       const ahead = [p.x + vel[0] * 0.7, p.y + vel[1] * 0.7]; const sp = (x, y, a, w = 14, l) => ({ ...c.line(x, y, a, w, l), img: 'spear' });
-      if (k === 'aimed') { for (let i = 0; i < 9; i++) { const a = Math.atan2(ahead[1] - b.y, ahead[0] - b.x) + (i - 4) * 0.16; c.tele(sp(b.x, b.y, a), 700, dmg, 'holy'); } S.next = now + 1200; }
-      else if (k === 'circle') { for (let i = 0; i < 24; i++) c.tele(sp(b.x, b.y, i * TAU / 24 + rnd(0, 0.1)), 750, dmg, 'holy'); S.next = now + 1300; }
+      if (k === 'aimed') { const N = c.n(9); for (let i = 0; i < N; i++) { const a = Math.atan2(ahead[1] - b.y, ahead[0] - b.x) + (i - (N - 1) / 2) * 0.16; c.tele(sp(b.x, b.y, a), 700, dmg, 'holy'); } S.next = now + c.gap(1200); }
+      else if (k === 'circle') { const N = c.n(24); for (let i = 0; i < N; i++) c.tele(sp(b.x, b.y, i * TAU / N + rnd(0, 0.1)), 750, dmg, 'holy'); S.next = now + c.gap(1300); }
       else if (k === 'spiral') { c.area(b.x, b.y, 46, 'dark', 2600, { img: 'vortex' }); c.say('槍の渦');
-        for (let i = 0; i < 14; i++) c.z.schedule(now + i * 140, () => { if (c.T.done) return; S.spin += 0.42; for (let j = 0; j < 3; j++) c.tele(sp(b.x, b.y, S.spin + j * TAU / 3), 600, dmg, 'holy'); }); S.next = now + 2400; }
-      else { c.say('千本、放て'); for (let i = 0; i < 40; i++) { const x = rnd(B.x0, B.x1), y = rnd(B.y0, B.y1); c.tele(sp(x, y, rnd(0, TAU), 12, 220), 1100, dmg, 'holy'); }
-        c.z.schedule(now + 1300, () => { if (c.T.done) return; const q = c.target(); if (q) c.tele({ s: 'circle', x: q.x, y: q.y, r: 26, img: 'spear' }, 800, c.pct(0.34), 'thunder'); }); S.next = now + 2800; } /* the last spear follows you */
+        for (let i = 0; i < 14; i++) c.z.schedule(now + i * 140, () => { if (c.T.done) return; S.spin += 0.42; const J = c.n(3); for (let j = 0; j < J; j++) c.tele(sp(b.x, b.y, S.spin + j * TAU / J), 600, dmg, 'holy'); }); S.next = now + c.gap(2400); }
+      else { c.say('千本、放て'); for (let i = 0; i < c.n(40); i++) { const x = rnd(B.x0, B.x1), y = rnd(B.y0, B.y1); c.tele(sp(x, y, rnd(0, TAU), 12, 220), 1100, dmg, 'holy'); }
+        c.z.schedule(now + 1300, () => { if (c.T.done) return; const q = c.target(); if (q) c.tele({ s: 'circle', x: q.x, y: q.y, r: 26, img: 'spear' }, 800, c.pct(0.34), 'thunder'); }); S.next = now + c.gap(2800); } /* the last spear follows you */
     },
   },
   // 5. 黒白の審判者: the floor is split black/white and flips; a black judgement is only safe on white floor and vice versa;
@@ -273,8 +276,8 @@ const RULES = {
     colorAt(c, x) { return (x < c.B.cx) === c.S.leftDark ? 'dark' : 'holy'; },
     tick(c) {
       const { S, B, now } = c; c.chase(28, 90); const lf = c.hpf();
-      if (now >= S.flip) { S.leftDark = !S.leftDark; this.paint(c); S.flip = now + (lf < 0.3 ? 1800 : lf < 0.6 ? 3200 : 5000); c.say('反転'); }
-      if (now < S.next) return; S.next = now + (lf < 0.3 ? 1200 : 1800);
+      if (now >= S.flip) { S.leftDark = !S.leftDark; this.paint(c); S.flip = now + c.gap((lf < 0.3 ? 1800 : lf < 0.6 ? 3200 : 5000)); c.say('反転'); }
+      if (now < S.next) return; S.next = now + c.gap((lf < 0.3 ? 1200 : 1800));
       if (++S.n % 3 === 0) { c.say('交互の裁き'); const a0 = rnd(0.5, 1); for (let i = 0; i < 5; i++) { const x = B.x0 + (i + 0.5) * B.w / 5, a = i % 2 ? Math.PI - a0 : a0;
         c.tele({ ...c.line(x - Math.cos(a) * B.h, B.cy - Math.sin(a) * B.h, a, 24, B.h * 2.4), img: 'judge' }, 1000, c.pct(0.26), i % 2 ? 'dark' : 'holy'); } return; }
       const col = Math.random() < 0.5 ? 'dark' : 'holy'; const d = 1000;
@@ -288,11 +291,11 @@ const RULES = {
     init(c) { Object.assign(c.S, { beat: 0, next: c.now + 1400 }); },
     tick(c) {
       const { S, b, B, now } = c; b.x = b.home[0]; b.y = b.home[1]; if (now < S.next) return; const p = c.target();
-      const bpm = 120 + (1 - c.hpf()) * 60, gap = 60000 / bpm; S.next = now + gap; const bar = ['low', 'high', 'note', 'drum', 'high', 'note', 'low', 'high', 'silence', 'silence', 'big'];
+      const bpm = 120 + (1 - c.hpf()) * 60, gap = 60000 / bpm; S.next = now + c.gap(gap); const bar = ['low', 'high', 'note', 'drum', 'high', 'note', 'low', 'high', 'silence', 'silence', 'big'];
       const k = bar[S.beat++ % bar.length]; const d = Math.max(650, gap * 0.9), dmg = c.pct(0.24); c.say(k === 'silence' ? '……' : '♪');
       if (k === 'low') c.tele({ s: 'circle', x: b.x, y: b.y, r: 140, r0: 55, img: 'wave' }, d, dmg, 'earth');
-      else if (k === 'high') for (let i = 0; i < 5; i++) { const x = i ? rnd(B.x0, B.x1) : p?.x ?? B.cx; c.tele({ s: 'rect', x, y: B.y0 - 10, a: Math.PI / 2, l: B.h + 20, w: 22, img: 'wave' }, d, dmg, 'thunder'); }
-      else if (k === 'note') { if (p) for (let i = 0; i < 7; i++) c.tele({ s: 'circle', x: p.x + (i ? rnd(-90, 90) : 0), y: p.y + (i ? rnd(-70, 70) : 0), r: 22, img: 'notes' }, d, c.pct(0.2), 'dark'); }
+      else if (k === 'high') for (let i = 0; i < c.n(5); i++) { const x = i ? rnd(B.x0, B.x1) : p?.x ?? B.cx; c.tele({ s: 'rect', x, y: B.y0 - 10, a: Math.PI / 2, l: B.h + 20, w: 22, img: 'wave' }, d, dmg, 'thunder'); }
+      else if (k === 'note') { if (p) for (let i = 0; i < c.n(7); i++) c.tele({ s: 'circle', x: p.x + (i ? rnd(-90, 90) : 0), y: p.y + (i ? rnd(-70, 70) : 0), r: 22, img: 'notes' }, d, c.pct(0.2), 'dark'); }
       else if (k === 'drum') { c.z.fx({ t: 'tele', ...c.all(), d, e: 'fire' }); c.z.fx({ t: 'tele', s: 'circle', x: b.x, y: b.y, r: 70, d, e: 'water', ally: 1 }); c.z.schedule(now + d, () => { if (c.T.done) return; for (const q of [...c.z.players]) if (!q.dead && Math.hypot(q.x - b.x, q.y - b.y) > 70) c.hurt(q, dmg); }); }
       else if (k === 'big') { c.say('――!!'); const dd = d * 1.4; for (const y of [B.cy, B.y0 + B.h * 0.2, B.y1 - B.h * 0.2]) c.tele({ ...c.line(B.x0, y, 0, 40, B.w + 20), img: 'piano' }, dd, c.pct(0.42), 'void'); c.tele({ s: 'rect', x: B.cx, y: B.y0 - 10, a: Math.PI / 2, l: B.h + 20, w: 40, img: 'piano' }, dd, c.pct(0.42), 'void'); }
     },
@@ -305,11 +308,11 @@ const RULES = {
       const { S, b, B, now, z } = c; c.chase(40, 70);
       const want = c.hpf() < 0.25 ? 8 : c.hpf() < 0.5 ? 4 : c.hpf() < 0.75 ? 2 : 1;
       if (want > S.split) { const n = want - S.split; S.split = want; c.announce(`神が${want}体に分かれた――本物は一体だけ`);
-        for (let i = 0; i < 16; i++) c.tele({ ...c.line(b.x, b.y, i * TAU / 16, 16), img: 'burst' }, 900, c.pct(0.24), 'void'); /* split attack: all directions */
+        const N = c.n(16); for (let i = 0; i < N; i++) c.tele({ ...c.line(b.x, b.y, i * TAU / N, 16), img: 'burst' }, 900, c.pct(0.24), 'void'); /* split attack: all directions */
         for (let i = 0; i < n; i++) { const d = c.th.spawnBoss(z, c.F, { x: rnd(B.x0 + 20, B.x1 - 20), y: rnd(B.y0 + 20, B.y1 - 20) }, 1, {}); d.throneDecoy = true; d.boss = false; d.throne = null; d.ai = 'boss'; d.maxHp = d.hp = b.maxHp * 3; d.xp = 0; d.gold = 0; d.stats.atk *= 0.3; } }
       const bodies = [...z.actors.values()].filter(a => a.kind === 'monster' && !a.dead && (a === b || a.throneDecoy));
-      if (S.split > 1 && now >= S.swap) { S.swap = now + 4000; const o = pick(bodies.filter(a => a !== b)); if (o) { [b.x, o.x] = [o.x, b.x]; [b.y, o.y] = [o.y, b.y]; z.fx({ t: 'blink', id: b.id }); } }
-      if (now < S.next) return; S.next = now + 1800;
+      if (S.split > 1 && now >= S.swap) { S.swap = now + c.gap(4000); const o = pick(bodies.filter(a => a !== b)); if (o) { [b.x, o.x] = [o.x, b.x]; [b.y, o.y] = [o.y, b.y]; z.fx({ t: 'blink', id: b.id }); } }
+      if (now < S.next) return; S.next = now + c.gap(1800);
       for (const a of bodies) { const real = a === b; const sh = { s: 'circle', x: a.x, y: a.y, r: 66, img: real ? 'focus' : 'clones' }; if (real) c.tele(sh, 900, c.pct(0.32), 'holy'); else z.fx({ t: 'tele', ...sh, d: 900, e: 'dark' }); }
       const p = c.target(); if (p) c.tele({ s: 'circle', x: p.x, y: p.y, r: 30, img: 'focus' }, 900, c.pct(0.24), 'holy'); /* the real one also aims at you */
     },
@@ -320,17 +323,17 @@ const RULES = {
     init(c) { Object.assign(c.S, { next: c.now + 1400, blank: c.now + 400, edge: 0 }); },
     tick(c) {
       const { S, b, B, now, z } = c; const lf = c.hpf();
-      if (now >= S.blank) { S.blank = now + 4000; for (let i = 0; i < (lf < 0.5 ? 4 : 3); i++) c.area(rnd(B.x0 + 40, B.x1 - 40), rnd(B.y0 + 40, B.y1 - 40), 56, 'holy', 9000, { throneBlank: true, img: 'pages' }); c.say('白紙'); }
+      if (now >= S.blank) { S.blank = now + c.gap(4000); for (let i = 0; i < (lf < 0.5 ? 4 : 3); i++) c.area(rnd(B.x0 + 40, B.x1 - 40), rnd(B.y0 + 40, B.y1 - 40), 56, 'holy', 9000, { throneBlank: true, img: 'pages' }); c.say('白紙'); }
       if (lf < 0.5 && !S.edges) { S.edges = []; c.announce('戦場の端が消えていく――禁忌の領域'); }
-      if (S.edges && now >= S.edge && S.edges.length < 30) { S.edge = now + 1000; const t = rnd(0, TAU); S.edges.push(c.area(B.cx + Math.cos(t) * B.w * 0.5, B.cy + Math.sin(t) * B.h * 0.5, 36, 'void', 1e9, { img: 'pages' })); }
-      for (const p of c.players) if ((S.edges || []).some(a => Math.hypot(p.x - a.x, p.y - a.y) < a.r)) c.hurt(p, FRAME, true);
+      if (S.edges && now >= S.edge && S.edges.length < c.n(30)) { S.edge = now + c.gap(1000); const t = rnd(0, TAU); S.edges.push(c.area(B.cx + Math.cos(t) * B.w * 0.5, B.cy + Math.sin(t) * B.h * 0.5, 36, 'void', 1e9, { img: 'pages' })); }
+      for (const p of c.players) if ((S.edges || []).some(a => Math.hypot(p.x - a.x, p.y - a.y) < a.r)) c.hurt(p, c.frame, true);
       if (lf < 0.2) { /* vanished: only reachable while you stand in a blank (normal attacks only) */
         if (!S.gone) { S.gone = true; c.announce('魔王が白紙の向こうへ消えた――白紙の中でしか届かない'); }
         const inBlank = c.players.some(p => c.th.blocksSkill(p)); b.invulnUntil = inBlank ? 0 : now + 200;
         const bl = z.areas.find(r => r.throneBlank && r.until > now); if (bl) { b.x = bl.x; b.y = bl.y; }
       } else c.chase(44, 60);
-      if (now < S.next) return; S.next = now + (lf < 0.5 ? 1300 : 1800); const p = c.target(); if (!p) return;
-      for (let i = 0; i < 4; i++) c.tele({ s: 'circle', x: p.x + (i ? rnd(-70, 70) : 0), y: p.y + (i ? rnd(-60, 60) : 0), r: 34, img: 'curse' }, 850, c.pct(0.26), 'void');
+      if (now < S.next) return; S.next = now + c.gap((lf < 0.5 ? 1300 : 1800)); const p = c.target(); if (!p) return;
+      for (let i = 0; i < c.n(4); i++) c.tele({ s: 'circle', x: p.x + (i ? rnd(-70, 70) : 0), y: p.y + (i ? rnd(-60, 60) : 0), r: 34, img: 'curse' }, 850, c.pct(0.26), 'void');
       if (Math.random() < 0.6) c.tele({ s: 'arc', x: b.x, y: b.y, r: 120, a: Math.atan2(p.y - b.y, p.x - b.x), ar: 70 }, 700, c.pct(0.24), 'dark');
     },
   },
@@ -343,11 +346,11 @@ const RULES = {
       const { S, B, now, z } = c; const [L, R] = S.twins; const lf = Math.min(L.hp / L.maxHp, R.hp / R.maxHp);
       [L, R].forEach((t, i) => { const o = i ? L : R; const lost = S.hp[i] - t.hp; if (lost > 0 && !t.dead && !o.dead) o.hp = Math.min(o.maxHp, o.hp + lost * 0.5); });
       S.hp = [L.hp, R.hp];
-      if (now >= S.stance) { S.stance = now + 8000; const i = Math.random() < 0.5 ? 0 : 1, t = S.twins[i]; S.until[i] = now + 2500; c.area(t.x, t.y, 30, 'holy', 2500, { img: 'mrefl' }); c.announce(`鏡の構え（${i ? '右' : '左'}）――攻撃は跳ね返る`); }
-      if (lf < 0.5 && now >= S.warp) { S.warp = now + 9000; c.say('鏡の世界へ'); for (const q of c.players) c.area(q.x, q.y, 22, 'void', 1000, { img: 'portal' });
+      if (now >= S.stance) { S.stance = now + c.gap(8000); const i = Math.random() < 0.5 ? 0 : 1, t = S.twins[i]; S.until[i] = now + 2500; c.area(t.x, t.y, 30, 'holy', 2500, { img: 'mrefl' }); c.announce(`鏡の構え（${i ? '右' : '左'}）――攻撃は跳ね返る`); }
+      if (lf < 0.5 && now >= S.warp) { S.warp = now + c.gap(9000); c.say('鏡の世界へ'); for (const q of c.players) c.area(q.x, q.y, 22, 'void', 1000, { img: 'portal' });
         z.schedule(now + 1000, () => { if (c.T.done) return; for (const q of [...z.players]) if (!q.dead) { z.teleport(q, 2 * B.cx - q.x, q.y); z.fx({ t: 'blink', id: q.id }); c.area(q.x, q.y, 22, 'void', 700, { img: 'portal' }); } }); }
-      if (now < S.next) return; S.next = now + (lf < 0.5 ? 1400 : 1800); const p = c.target(); if (!p) return;
-      const pts = [[p.x, p.y], [p.x + rnd(-70, 70), p.y + rnd(-60, 60)]];
+      if (now < S.next) return; S.next = now + c.gap((lf < 0.5 ? 1400 : 1800)); const p = c.target(); if (!p) return;
+      const pts = [[p.x, p.y], [p.x + rnd(-70, 70), p.y + rnd(-60, 60)]].slice(0, c.n(2));
       for (const [x0, y] of pts) for (const x of [x0, 2 * B.cx - x0]) c.tele({ s: 'circle', x, y, r: 40, img: 'mbar' }, 850, c.pct(0.26), x < B.cx ? 'dark' : 'holy'); /* mirrored barrage */
     },
     onHit(c, atk, dmg) { const i = c.S.twins.indexOf(c.b); if (i >= 0 && c.S.until[i] > c.now) { if (atk?.kind === 'player') c.hurt(atk, Math.min(dmg, c.pct(0.12)(atk))); c.note('refl' + i, '鏡が跳ね返した！'); return 0; } return dmg; },
@@ -365,8 +368,8 @@ const RULES = {
     init(c) { Object.assign(c.S, { cur: [], at: c.now + 6000, i: 0, subs: {}, own: c.now + 1500, k: 0 }); },
     tick(c) {
       const { S, b, B, now, z } = c; const lf = c.hpf(); b.x = b.home[0]; b.y = b.home[1]; const p = c.target();
-      if (now >= S.own && p) { const k = ['orbs', 'pillars', 'orbs', 'pillars', 'domain'][S.k++ % 5]; S.own = now + (lf < 0.3 ? 2600 : 3200);
-        if (k === 'orbs') for (let w = 0; w < 3; w++) z.schedule(now + w * 450, () => { if (c.T.done) return; const R = 50 + w * 55, off = w * 0.3; for (let i = 0; i < 12; i++) { const a = off + i * TAU / 12; c.tele({ s: 'circle', x: b.x + Math.cos(a) * R, y: b.y + Math.sin(a) * R, r: 20, img: 'orb' }, 750, c.pct(0.22), 'holy'); } });
+      if (now >= S.own && p) { const k = ['orbs', 'pillars', 'orbs', 'pillars', 'domain'][S.k++ % 5]; S.own = now + c.gap((lf < 0.3 ? 2600 : 3200));
+        if (k === 'orbs') for (let w = 0; w < 3; w++) z.schedule(now + w * 450, () => { if (c.T.done) return; const R = 50 + w * 55, off = w * 0.3, N = c.n(12); for (let i = 0; i < N; i++) { const a = off + i * TAU / N; c.tele({ s: 'circle', x: b.x + Math.cos(a) * R, y: b.y + Math.sin(a) * R, r: 20, img: 'orb' }, 750, c.pct(0.22), 'holy'); } });
         else if (k === 'pillars') { const n = 7, gap = Math.floor(rnd(0, n)); for (let i = 0; i < n; i++) if (i !== gap) { const x = B.x0 + (i + 0.5) * B.w / n; z.schedule(now + i * 120, () => { if (!c.T.done) c.tele({ s: 'rect', x, y: B.y0 - 10, a: Math.PI / 2, l: B.h + 20, w: B.w / n * 0.8, img: 'pillar' }, 1000, c.pct(0.3), 'void'); }); } }
         else { c.announce('絶対の領域――光の隙間へ'); const safe = [0, 1].map(() => ({ x: rnd(B.x0 + 40, B.x1 - 40), y: rnd(B.y0 + 40, B.y1 - 40) }));
           c.z.fx({ t: 'tele', s: 'circle', x: B.cx, y: B.cy, r: Math.max(B.w, B.h) * 0.7, d: 1800, e: 'void', img: 'dome' }); for (const s of safe) c.z.fx({ t: 'tele', s: 'circle', x: s.x, y: s.y, r: 34, d: 1800, e: 'holy', ally: 1 });
@@ -408,10 +411,25 @@ export function playerDps(p, def) {
   const spIn = (st.spRegen || 1) + (p.maxSp || 0) / 90; const f = spRate > spIn ? spIn / spRate : 1; /* SP-limited unless the build sustains it */
   return comboDps + skillDps * f;
 }
+// Boss offence from the challenger's sustain: max HP, damage reduction, natural regeneration, lifesteal (weapon traits and
+// buffs included in the stats) and the healing / shield / regen skills in the slots. A build that cannot heal meets fewer,
+// slower and weaker attacks; a build that heals a lot meets the full barrage.
+const DIFF0 = { dmg: 1, rate: 1, cnt: 1, frame: 100 };
+export function playerSustain(p, dps) {
+  const st = p.stats, sm = st.mods || {}, mh = Math.max(1, p.maxHp); let heal = (st.regen || 0) + (sm.ls || 0) * dps / mh; const cdr = Math.min(0.7, st.cdr || 0);
+  for (const id of p.ch?.skills?.slots || []) { const sk = id && DATA.skills.get(id); if (!sk) continue; const cd = Math.max(1000, (sk.cd || 0) * (1 - cdr));
+    for (const e of sk.eff || []) { if (e.t === 'heal') heal += (e.amt || 0) * 1000 / cd; else if (e.t === 'shield') heal += (e.amt || 0) * 1000 / cd; else if (e.t === 'zone' && e.heal) heal += e.heal * (e.dur / Math.max(200, e.tick)) * 1000 / cd;
+      else if (e.t === 'buff' && e.mods?.regen) heal += e.mods.regen * Math.min(1, e.dur / cd); else if (e.t === 'buff' && e.mods?.ls) heal += e.mods.ls * dps / mh * Math.min(1, e.dur / cd); else if (sk.kind === 'passive' && e.mods?.ls) heal += e.mods.ls * dps / mh; } }
+  return { heal: Math.min(0.2, heal), dr: Math.min(0.6, st.dr || 0) };
+}
+export function bossDiff(p, F, dps) {
+  const { heal, dr } = playerSustain(p, dps); const k = Math.min(1.25, (0.5 + heal * 12) * (1 + dr * 0.5)) * (1 + (F.floor - 1) * 0.03);
+  return { k: +k.toFixed(2), heal: +heal.toFixed(3), dr, dmg: +k.toFixed(2), rate: +(0.7 + 0.3 * k).toFixed(2), cnt: +(0.35 + 0.65 * k).toFixed(2), frame: Math.max(3, Math.min(100, Math.round(p.maxHp * 0.008 * k))) };
+}
 function bossPower(p, F) {
   const probe = makeBoss(F.base, F.lv, 'NORMAL', 1); const dps = playerDps(p, probe.stats.def || 0);
   const target = fightLength(F), up = UPTIME[F.rule] ?? 0.7; const base = 1000 * F.floor; /* floor for very weak builds */
-  return { dps: Math.round(dps), target, bossHp: Math.max(base, Math.round(dps * target / 1000 * up)) };
+  return { dps: Math.round(dps), target, bossHp: Math.max(base, Math.round(dps * target / 1000 * up)), diff: bossDiff(p, F, dps) };
 }
 // one-time reset (2026-12): every character's throne progress and the 玉座の覇者 title, before the robot arm reward
 export function resetThrone(ch) {

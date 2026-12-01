@@ -39,9 +39,9 @@ test('boss throne: progression, saving and every boss rule', async () => {
     // 歯車の王: invulnerable while the gears turn, stops for 10 s after surviving
     tough(A); z.tick(50); assert.ok(boss.invulnUntil > z.now, 'gear king cannot be hurt during the barrage');
     { const S = boss.throne.S; run(z, 3000); const g = S.gears.find(x => x.red); assert.ok(g, 'red gears appear'); z.fxq.length = 0; A.actor.x = g.a.x; A.actor.y = g.a.y; z.tick(50);
-      assert.ok(z.fxq.some(f => f.t === 'dmg' && f.a === 1 && f.v === 100), 'touching a red gear: 100 damage per frame');
-      assert.ok(S.gears.length >= 60, `the field is full of gears (${S.gears.length})`); assert.ok(g.a.opt.vfx === 'th:gearR', 'gear picture'); assert.ok(b0img(boss), 'boss illustration');
-      S.beam = z.now; z.tick(50); assert.ok(S.beams.length >= 3, 'several beams at once'); assert.ok(z.fxq.some(f => f.t === 'tele' && f.img === 'beam'), 'beam picture'); }
+      assert.ok(z.fxq.some(f => f.t === 'dmg' && f.a === 1 && f.v === z.throne.diff.frame), 'touching a red gear: fixed damage per frame');
+      assert.ok(S.gears.length >= 25, `the field is full of gears (${S.gears.length})`); assert.ok(g.a.opt.vfx === 'th:gearR', 'gear picture'); assert.ok(b0img(boss), 'boss illustration');
+      S.beam = z.now; z.tick(50); assert.ok(S.beams.length >= 2, 'several beams at once'); assert.ok(z.fxq.some(f => f.t === 'tele' && f.img === 'beam'), 'beam picture'); }
     const hits = z => z.fxq.filter(f => f.t === 'dmg' && f.a === 1).length; z.fxq.length = 0; run(z, 16000, t => { A.actor.x = z.throne.box.cx + Math.cos(t / 400) * 80; A.actor.y = z.throne.box.cy + Math.sin(t / 400) * 60; });
     assert.equal(boss.throne.S.ph, 'rest', 'survived the barrage'); assert.equal(boss.invulnUntil, 0, 'gear king stops: vulnerable now');
     const goldBefore = A.ch.gold;
@@ -103,6 +103,10 @@ test('boss throne: progression, saving and every boss rule', async () => {
     for (let i = 0; i < 40 && w.throne.unsaved.has(A.ch.id); i++) await sleep(25);
     assert.ok(A.ch.progress.titles.includes('玉座の覇者')); menu(A, {}); assert.equal(last(A, 'open').data.next, null, 'all floors cleared');
 
+    // boss offence follows the challenger's sustain (regen / lifesteal / heal skills / damage reduction)
+    { const { bossDiff } = await import('../server/game/throne.js'); const st = A.actor.stats, keep = [st.regen, st.dr, st.mods.ls]; st.regen = 0; st.dr = 0; st.mods.ls = 0; const F1 = THRONE_FLOORS[0];
+      const lo = bossDiff(A.actor, F1, 100); st.regen = 0.03; st.mods.ls = 0.2; st.dr = 0.3; const hi = bossDiff(A.actor, F1, 100); [st.regen, st.dr, st.mods.ls] = keep;
+      assert.ok(hi.dmg > lo.dmg && hi.rate > lo.rate && hi.cnt > lo.cnt, `sustain raises firepower, frequency and gimmicks (${JSON.stringify(lo)} → ${JSON.stringify(hi)})`); assert.ok(lo.dmg < 1 && lo.cnt < 1, 'a build without healing gets an easier boss'); }
     // one-time reset of every character's throne progress and title
     { const { resetThrone } = await import('../server/game/throne.js'); const ch = { progress: { throne: { cleared: 7, best: 7, at: {} }, titles: ['駆け出し冒険者', '玉座の覇者'] } };
       resetThrone(ch); assert.equal(ch.progress.throne.cleared, 0); assert.ok(!ch.progress.titles.includes('玉座の覇者')); assert.ok(ch.progress.titles.includes('駆け出し冒険者'));
