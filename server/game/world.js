@@ -36,7 +36,7 @@ import { Explore } from './explore.js';
 import { Society } from './society.js';
 import { Grand } from './grand.js';
 import { Pvp } from './pvp.js';
-import { Throne } from './throne.js';
+import { Throne, resetThrone } from './throne.js';
 import { morphMenu, morphView, bossFactor } from './morph.js';
 import { isChrono as chronoOk, switchStyle as chronoStyle } from './chrono.js';
 import { STORY_NPCS } from '../../shared/data/sagas.js';
@@ -309,6 +309,7 @@ export class World {
     }
   }
   // ---------- parties
+  inParty(cid) { const p = this.partyOf(cid); return !!p && (p.members.length > 1 || p.npcs.length > 0); } // 玉座・決闘 are solo only
   partyOf(cid) { for (const p of this.parties.values()) if (p.members.includes(cid)) return p; return null; }
   partyView(cid) { const p = this.partyOf(cid); if (!p) return null; return { id: p.id, leader: p.leader, members: p.members.map(id => ({ id, name: this.sessions.get(id)?.ch.name || '?', lv: this.sessions.get(id)?.ch.level })), npcs: p.npcs.map(id => ({ id, name: this.npcs.byId.get(id)?.ch.name, lv: this.npcs.byId.get(id)?.ch.level })) }; }
   pushParty(cid) { const p = this.partyOf(cid); const ids = p ? p.members : [cid]; for (const id of ids) { const s = this.sessions.get(id); s?.send({ t: 'party', v: this.partyView(id) }); } }
@@ -498,6 +499,8 @@ export class World {
   menu(s, m) {
     const ch = s.ch, a = s.actor; const ok = (v) => { this.sendSelf(s); if (v) s.send({ t: 'toast', v }); }; const err = v => s.send({ t: 'err', v });
     const inTown = isTown(a.zone);
+    if (['invite', 'accept', 'npcInvite'].includes(m.op)) { const busy = q => q?.actor?.zone?.throne || q?.actor?.zone?.pvp; const P = m.op === 'accept' ? this.parties.get(m.pid) : null; const t = m.op === 'invite' ? [...this.sessions.values()].find(o => o.ch?.name === m.name) : P ? this.sessions.get(P.leader) : null;
+      if (busy(s) || busy(t)) return err('ボスの玉座・決闘の最中はパーティーを組めない'); }
     switch (m.op) {
       case 'equip': { const it = ch.inventory.find(i => i.uid === m.uid); if (!it) return; if (a.action && a.action.until > a.zone.now) return err('行動中は変更できません');
         if (it.kind === 'weapon') { const w = DATA.weapons.get(it.ref); if (w.jobOnly && ch.job !== w.jobOnly) return err('時律投刃士だけが扱える武器です'); if (w.lvl > ch.level + 10 && !WT_BY_ID[w.wt].myth) return err(`Lv${w.lvl - 10}以上で装備できます`); ch.equip.weapon = it.uid; ch.mastery[w.wt] ||= { lv: 1, xp: 0 }; }
@@ -645,4 +648,4 @@ function resetBlade(ch) { if (ch.progress.bladeReset1) return; ch.progress.blade
   const E = ch.events; if (E?.prog?.ct_bladethrower) { delete E.prog.ct_bladethrower; for (const k of Object.keys(E.rewards || {})) if (k.startsWith('ct_bladethrower:')) delete E.rewards[k]; }
   if (ch.progress.cevPeriod) delete ch.progress.cevPeriod.ct_bladethrower;
   if (had) (ch.progress.notices ||= []).push('投刃士は、基本職「狩人」の熟練2と前提クエスト「一投必中」（ヘイヴンの投げナイフ使いレト）を経て就く職業になりました。いったん職業から外れています'); }
-function migrate(ch) { resetChrono(ch); resetChronoQuest(ch); resetBlade(ch); ch.progress.codex ||= []; ch.progress.quests ||= {}; ch.progress.items ||= {}; ch.progress.npcBond ||= {}; ch.skills.levels ||= {}; }
+function migrate(ch) { resetThrone(ch); resetChrono(ch); resetChronoQuest(ch); resetBlade(ch); ch.progress.codex ||= []; ch.progress.quests ||= {}; ch.progress.items ||= {}; ch.progress.npcBond ||= {}; ch.skills.levels ||= {}; }

@@ -10,6 +10,7 @@ const { World } = await import('../server/game/world.js');
 const { store } = await import('../server/store.js');
 const { THRONE, THRONE_FLOORS } = await import('../shared/data/throne.js');
 const { RULES } = await import('../server/game/throne.js');
+const { DATA } = await import('../server/data.js');
 const { dealDamage } = await import('../server/game/combat.js');
 await store.init();
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -46,7 +47,8 @@ test('boss throne: progression, saving and every boss rule', async () => {
     const goldBefore = A.ch.gold;
     z.kill(boss, A.actor, z.now); assert.equal(A.ch.progress.throne.cleared, 1); assert.equal(A.ch.progress.throne.best, 1);
     assert.ok(A.ch.gold > goldBefore, 'first clear reward'); const goldAfter = A.ch.gold;
-    w.throne.onBossKilled(z, boss); assert.equal(A.ch.gold, goldAfter, 'no double reward'); assert.equal(A.ch.progress.throne.cleared, 1);
+    const armW = it => it.kind === 'weapon' && it.ref === '107_001'; assert.equal(A.ch.inventory.filter(armW).length, 1, 'floor 1: robot arm starter weapon'); assert.ok(A.ch.progress.throneArm);
+    w.throne.onBossKilled(z, boss); assert.equal(A.ch.gold, goldAfter, 'no double reward'); assert.equal(A.ch.inventory.filter(armW).length, 1, 'weapon only once'); assert.equal(A.ch.progress.throne.cleared, 1);
     // the next floor waits for the save confirmation
     assert.ok(w.throne.unsaved.has(A.ch.id), 'saving'); menu(A, { act: 'start' }); assert.equal(A.actor.zone, z, 'not before the save is confirmed');
     for (let i = 0; i < 40 && w.throne.unsaved.has(A.ch.id); i++) await sleep(25);
@@ -65,6 +67,21 @@ test('boss throne: progression, saving and every boss rule', async () => {
     assert.equal(w.throne.unsaved.get(A.ch.id)?.state, 'readonly'); menu(A, { act: 'start' }); assert.ok(last(A, 'err')); assert.equal(A.actor.zone, z);
     store.configure({ readOnly: false }); w.throne.persist(A, 2, {}); for (let i = 0; i < 40 && w.throne.unsaved.has(A.ch.id); i++) await sleep(25); assert.ok(!w.throne.unsaved.has(A.ch.id));
 
+    // solo only: in a party the throne and duels are refused; no party can be formed inside
+    w.throne.leave(A); menu(A, {}); w.handle(A, { t: 'menu', op: 'invite', name: Bp.ch.name }); const inv = [...Bp.out].reverse().find(m => m.t === 'party' || m.t === 'invite' || m.t === 'partyInvite');
+    const P = w.partyOf(A.ch.id); if (P) { w.handle(Bp, { t: 'menu', op: 'accept', pid: P.id }); }
+    assert.ok(w.inParty(A.ch.id), `party formed (${inv?.t})`); menu(A, { act: 'start' }); assert.match(last(A, 'err')?.v || '', /パーティー/); assert.equal(A.actor.zone.kind, 'town');
+    assert.match(w.pvp.where(A.actor) || '', /パーティー/, 'no duel in a party'); menu(A, {}); assert.ok(last(A, 'open').data.party);
+    w.leaveParty(Bp.ch.id); assert.ok(!w.inParty(A.ch.id)); menu(A, { act: 'start' }); z = A.actor.zone; assert.ok(z.throne, 'solo: allowed');
+    A.out.length = 0; w.handle(A, { t: 'menu', op: 'invite', name: Bp.ch.name }); assert.match(last(A, 'err')?.v || '', /パーティー/, 'no invites from inside the throne'); assert.ok(!w.inParty(A.ch.id));
+    // boss strength follows the challenger: a much stronger build meets a much tougher boss; a runaway build is re-measured
+    { w.throne.leave(A); menu(A, { act: 'start', floor: 2 }); const weak = A.actor.zone.throne.bossHp; w.throne.leave(A);
+      const wid = A.ch.equip.weapon, best = DATA.wtWeapons.get(A.actor.wt.id)[99]; A.ch.inventory.push({ uid: 'BEST', kind: 'weapon', ref: best.id, plus: 10 }); A.ch.equip.weapon = 'BEST'; A.actor.refreshStats();
+      A.ch.skills.slots = DATA.wtSkills.get(A.actor.wt.id).filter(x => x.kind !== 'passive').slice(0, 4).map(x => x.id); for (const id of A.ch.skills.slots) A.ch.skills.levels[id] = { lv: 10, uses: 0 };
+      menu(A, { act: 'start', floor: 2 }); const z2 = A.actor.zone; A.ch.equip.weapon = wid; A.actor.refreshStats();
+      assert.ok(z2.throne.bossHp > weak * 3, `HP follows the build (${weak} → ${z2.throne.bossHp})`); assert.equal(z2.throne.bosses[0].maxHp, z2.throne.bossHp);
+      const b2 = z2.throne.bosses[0]; const hp0 = b2.maxHp; z2.throne.t0 = z2.now - 9000; z2.throne.dealt = hp0 * 0.9; b2.hp = Math.round(hp0 * 0.1); w.throne.retune(z2, z2.now);
+      assert.ok(b2.maxHp > hp0 * 2, 'boss HP raised for a build that melts it'); w.throne.leave(A); }
     // per-player progress: B is unaffected and gets its own arena
     menu(Bp, {}); assert.equal(last(Bp, 'open').data.cleared, 0); menu(Bp, { act: 'start' }); assert.equal(Bp.actor.zone.throne.floor, 1); assert.notEqual(Bp.actor.zone, A.actor.zone); w.throne.leave(Bp);
 
@@ -86,6 +103,10 @@ test('boss throne: progression, saving and every boss rule', async () => {
     for (let i = 0; i < 40 && w.throne.unsaved.has(A.ch.id); i++) await sleep(25);
     assert.ok(A.ch.progress.titles.includes('玉座の覇者')); menu(A, {}); assert.equal(last(A, 'open').data.next, null, 'all floors cleared');
 
+    // one-time reset of every character's throne progress and title
+    { const { resetThrone } = await import('../server/game/throne.js'); const ch = { progress: { throne: { cleared: 7, best: 7, at: {} }, titles: ['駆け出し冒険者', '玉座の覇者'] } };
+      resetThrone(ch); assert.equal(ch.progress.throne.cleared, 0); assert.ok(!ch.progress.titles.includes('玉座の覇者')); assert.ok(ch.progress.titles.includes('駆け出し冒険者'));
+      ch.progress.throne.cleared = 3; ch.progress.titles.push('玉座の覇者'); resetThrone(ch); assert.equal(ch.progress.throne.cleared, 3, 'only once'); }
     // boss-specific mechanics
     const enter = f => { A.ch.progress.throne.cleared = f - 1; w.throne.unsaved.delete(A.ch.id); if (A.actor.zone.kind !== 'town') w.throne.leave(A); menu(A, { act: 'start', floor: f }); const z = A.actor.zone; tough(A); z.tick(50); return [z, z.throne.bosses[0]]; };
     const hit = (z, b, skill) => { b.invulnUntil = 0; const h = b.hp; dealDamage(z, A.actor, b, { m: 1, isSkill: skill ? 1 : 0, noCounter: 1 }, z.now); return h - b.hp; };

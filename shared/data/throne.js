@@ -2,13 +2,13 @@
 // its own rules (server/game/throne.js RULES[rule]). Progress is per character and saved on the server after every floor.
 // To add a floor: append an entry here (floor = previous + 1) and implement RULES[<rule>] on the server; raise maxFloor.
 export const THRONE = { id: 'throne', name: 'ボスの玉座', maxFloor: 10, recLv: 40,
-  desc: '一階層に一体、戦いのルールそのものが違うボスが待つ連戦の塔。初見では理不尽に見えても、仕組みを理解すれば必ず攻略できる。' };
+  desc: '一階層に一体、戦いのルールそのものが違うボスが待つ連戦の塔。一人でしか挑めず、ボスは挑戦者の強さに合わせて体力が変わる。初見では理不尽に見えても、仕組みを理解すれば必ず攻略できる。' };
 export const THRONE_TYPES = { barrage: '弾幕型', gimmick: 'ギミック型', meta: 'メタ型' };
 // base: existing boss entry used for stats · hp: HP multiplier · lv: boss level · img/portrait: illustration (client/img/throne)
 const I = n => ({ img: `/img/throne/s${n}.png`, portrait: `/img/throne/p${n}.jpg` });
 export const THRONE_FLOORS = [
   { floor: 1, rule: 'gearKing', name: '歯車の王', type: 'barrage', base: 'golemKing', sprite: 'golem', lv: 40, hp: 5, ...I(1),
-    desc: '玉座から一歩も動かない機械仕掛けの王。戦場を埋め尽くす赤と青の歯車、何本も同時に走る大ビームで攻め立てる。', hint: '赤い歯車は避ける。青い歯車は「動かなければ」当たらない。歯車とビームは触れている間ずっと削られる。凌ぎ切ると王は10秒間完全に止まる――攻撃できるのはその時だけ。' },
+    desc: '玉座から一歩も動かない機械仕掛けの王。戦場を埋め尽くす赤と青の歯車、何本も同時に走る大ビームで攻め立てる。初めて倒すとロボットアームの初期武器が手に入る。', hint: '赤い歯車は避ける。青い歯車は「動かなければ」当たらない。歯車とビームは触れている間ずっと削られる。凌ぎ切ると王は10秒間完全に止まる――攻撃できるのはその時だけ。' },
   { floor: 2, rule: 'clockExec', name: '逆さ時計の処刑人', type: 'gimmick', base: 'timeWarden', sprite: 'golem', lv: 48, hp: 6, ...I(2),
     desc: '時計の針が次の処刑の範囲を告げる。12時は周囲、3時は右、6時は床全体、9時は左。針の一撃が縦に走り、時間停止の間に針が宙に並ぶ。', hint: '針の向きで次の攻撃を予測する。6時は回避の無敵で抜ける。時間停止の後、並んだ針が一斉に動き出す。終盤、時計は逆回りになる。' },
   { floor: 3, rule: 'fakeHero', name: '偽りの英雄', type: 'meta', base: 'knightLord', sprite: 'humanoid', lv: 56, hp: 6.5, ...I(3),

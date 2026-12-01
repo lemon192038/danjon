@@ -20,9 +20,9 @@ export function installThrone(UI) {
     const inArena = D.where && typeof D.where === 'object', fightDone = inArena && D.where.done;
     const next = D.next ? D.floors[D.next - 1] : null;
     const sel = D.floors[(this.thSel || D.next || D.max) - 1] || next || D.floors[0];
-    const canStart = (D.where === 'town' || fightDone) && !pending;
-    const why = pending ? '前の階層の保存を確認中' : inArena && !fightDone ? '戦闘中' : D.where !== 'town' && !inArena ? '街から挑戦できる' : '';
-    const res = D.result ? `<div class="srow special"><div class="sh"><b>第${D.result.floor}層 突破！</b><small>${D.result.first ? '初回クリア' : '再挑戦（報酬・記録なし）'}</small></div>${D.result.reward ? `<p>報酬 ${(D.result.reward.gold || 0).toLocaleString()}G / EXP${(D.result.reward.xp || 0).toLocaleString()}${D.result.reward.title ? ` / 称号「${e(D.result.reward.title)}」` : ''}</p>` : ''}</div>` : '';
+    const canStart = (D.where === 'town' || fightDone) && !pending && !D.party;
+    const why = D.party ? 'パーティーを組んだままでは挑めない（パーティーを離脱し、仲間のNPCも外す）' : pending ? '前の階層の保存を確認中' : inArena && !fightDone ? '戦闘中' : D.where !== 'town' && !inArena ? '街から挑戦できる' : '';
+    const res = D.result ? `<div class="srow special"><div class="sh"><b>第${D.result.floor}層 突破！</b><small>${D.result.first ? '初回クリア' : '再挑戦（報酬・記録なし）'}</small></div>${D.result.reward ? `<p>報酬 ${(D.result.reward.gold || 0).toLocaleString()}G / EXP${(D.result.reward.xp || 0).toLocaleString()}${D.result.reward.title ? ` / 称号「${e(D.result.reward.title)}」` : ''}${D.result.reward.weapon ? ` / 武器「${e(D.result.reward.weapon)}」` : ''}</p>` : ''}</div>` : '';
     const stat = `<p>最高到達 <b>${D.best}</b>層 ・ クリア済み <b>${D.cleared}</b> / ${D.max}層 ・ セーブ <span class="${sc}">${sl}${D.save.floor ? `（第${D.save.floor}層まで）` : ''}</span></p>`;
     const card = f => `<div class="srow">${f.portrait ? `<img src="${e(f.portrait)}" alt="" loading="lazy" style="float:right;width:96px;height:131px;object-fit:cover;border-radius:6px;margin:0 0 6px 8px;border:1px solid #554">` : ''}<div class="sh"><b>第${f.floor}層 ${e(f.name)}</b><small style="color:${TCOL[f.tk] || '#ccc'}">${e(f.type)} ・ 推奨Lv${f.lv}〜</small></div><p>${e(f.desc)}</p><p class="dim">攻略: ${e(f.hint)}</p></div>`;
     const startBtn = next ? `<button class="primary" data-act="th" data-do="start" data-f="${next.floor}" ${canStart ? '' : 'disabled'}>第${next.floor}層に挑戦</button>` : '<span class="good">全階層踏破！</span>';

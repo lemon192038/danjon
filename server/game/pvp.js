@@ -17,7 +17,7 @@ export class Pvp {
     const R = this.rating(ch); const top = Object.entries(this.F.ratings).sort((x, y) => y[1].r - x[1].r).slice(0, 10).map(([id, v]) => ({ name: v.name, r: Math.round(v.r), w: v.w, l: v.l, me: id === ch.id }));
     return { near, inv, me: { r: Math.round(R.r), w: R.w, l: R.l }, top, log: this.F.log.slice(0, 8), inMatch: !!this.matchOf(s), canHere: this.where(a) === null }; }
   open(s) { s.send({ t: 'open', service: 'pvp', data: this.view(s) }); }
-  where(a) { const z = a.zone; if (z.kind === 'dungeon' || z.pvp || z.arena || z.kind === 'slum' || a.dead) return 'ここでは決闘できない（街かフィールドで）'; return null; }
+  where(a) { const z = a.zone; if (z.kind === 'dungeon' || z.pvp || z.arena || z.kind === 'slum' || a.dead) return 'ここでは決闘できない（街かフィールドで）'; if (a.ch && this.world.inParty(a.ch.id)) return 'パーティーを組んだままでは決闘できない（離脱してから）'; return null; }
   menu(s, m) { const ch = s.ch, now = Date.now();
     if (m.do === 'challenge') { const w = this.where(s.actor); if (w) return this.err(s, w); const t = this.sess(m.id); if (!t || t === s) return this.err(s, '相手が見つからない');
       if (t.actor.zone !== s.actor.zone || Math.hypot(t.actor.x - s.actor.x, t.actor.y - s.actor.y) > 400) return this.err(s, '相手の近くで申し込もう'); if (this.where(t.actor)) return this.err(s, '相手は今、決闘できない');

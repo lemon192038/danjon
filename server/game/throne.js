@@ -6,7 +6,10 @@ import { THRONE, THRONE_FLOORS, THRONE_TYPES } from '../../shared/data/throne.js
 import { Zone } from './zone.js';
 import { makeBoss } from './monsters.js';
 import { applyStatus } from './combat.js';
-import { grantXp } from './progress.js';
+import { grantXp, addItem } from './progress.js';
+import { DATA } from '../data.js';
+import { damage as dmgFormula } from '../../shared/formulas.js';
+import { RA_ID } from '../../shared/data/robotarm.js';
 import { store } from '../store.js';
 import { TILE } from '../../shared/constants.js';
 
@@ -34,7 +37,7 @@ export class Throne {
     s.send({ t: 'open', service: 'throne', data: {
       name: THRONE.name, desc: THRONE.desc, recLv: THRONE.recLv, max, cleared: T.cleared, best: T.best, next: T.cleared >= max ? null : T.cleared + 1,
       save: P ? { state: P.state, floor: P.floor } : { state: T.cleared ? 'saved' : 'none', floor: T.cleared },
-      where: z?.throne ? { floor: z.throne.floor, done: z.throne.done } : z?.kind === 'town' ? 'town' : 'field',
+      party: this.world.inParty(ch.id), where: z?.throne ? { floor: z.throne.floor, done: z.throne.done } : z?.kind === 'town' ? 'town' : 'field',
       floors: THRONE_FLOORS.map(f => ({ floor: f.floor, name: f.name, portrait: f.portrait, type: THRONE_TYPES[f.type], tk: f.type, desc: f.desc, hint: f.hint, lv: f.lv, cleared: T.cleared >= f.floor })),
       ...extra } });
   }
@@ -46,6 +49,7 @@ export class Throne {
     if (z.throne && !z.throne.done) return this.err(s, '戦闘中は次の階層へ進めない');
     if (!z.throne && z.kind !== 'town') return this.err(s, 'ボスの玉座へは街から向かえる');
     if (this.unsaved.has(ch.id)) return this.err(s, `第${this.unsaved.get(ch.id).floor}層のクリアの保存を確認できるまで、次へは進めない`);
+    if (this.world.inParty(ch.id)) return this.err(s, 'パーティーを組んだままでは玉座に挑めない（パーティーを離脱し、仲間のNPCも外してから）');
     const open = Math.min(max, T.cleared + 1), floor = want || open;
     if (floor < 1 || floor > open) return this.err(s, `今は第${open}層まで挑戦できる`);
     const F = THRONE_FLOORS[floor - 1]; if (!F || !RULES[F.rule]) return this.err(s, 'この階層はまだ準備中');
@@ -53,7 +57,8 @@ export class Throne {
     const key = `throne:${ch.id}:${floor}:${Date.now().toString(36)}`; // own arena per character and attempt
     const az = new Zone(this.world, key, { kind: 'interior', city, bldg: { id: 'throne_' + key, name: `${THRONE.name} 第${floor}層 ― ${F.name}`, t: 'arena', size: 'L' }, door: null });
     az.kind = 'arena'; az.returnTo = ret; az.map.npcs = []; az.name = `${THRONE.name} 第${floor}層 ― ${F.name}`;
-    az.throne = { floor, def: F, done: false, owner: ch.id, box: arenaBox(az), bosses: [] };
+    az.throne = { floor, def: F, done: false, owner: ch.id, box: arenaBox(az), bosses: [], t0: az.now, dealt: 0, check: az.now + 1000 };
+    Object.assign(az.throne, bossPower(s.actor, F)); // boss HP from this player's strength (stats, weapon, enchant, skills)
     this.world.zones.set(key, az);
     this.spawnBoss(az, F);
     this.world.enterZone(s, az);
@@ -63,7 +68,7 @@ export class Throne {
   }
   spawnBoss(az, F, at, hpFrac = 1, extra = {}) {
     const B = az.throne.box; const b = makeBoss(F.base, F.lv, 'NORMAL', 1);
-    b.name = F.name; b.sprite = F.sprite; b.abilities = []; b.allAbilities = []; b.maxHp = Math.round(b.maxHp * F.hp); b.hp = Math.max(1, Math.round(b.maxHp * hpFrac));
+    b.name = F.name; b.sprite = F.sprite; b.abilities = []; b.allAbilities = []; b.maxHp = Math.round(az.throne.bossHp || b.maxHp * F.hp); b.hp = Math.max(1, Math.round(b.maxHp * hpFrac));
     b.resist = { status: 1 }; b.img = F.img; b.xp = 0; b.gold = 0; /* rewards only on a floor's first clear (replays cannot farm) */ b.throne = { rule: F.rule, lead: !az.throne.bosses.some(x => !x.dead), S: az.throne.S ||= {} }; Object.assign(b, extra);
     const p = at || { x: B.cx, y: B.cy - 20 }; b.x = p.x; b.y = p.y; b.home = [p.x, p.y]; az.add(b); az.throne.bosses.push(b); return b;
   }
@@ -77,13 +82,24 @@ export class Throne {
     b.vx = b.vy = 0; const T = z.throne; if (!T || T.done || !b.throne.lead) return;
     const rule = RULES[b.throne.rule]; const c = ctx(this, z, b, now, dt);
     if (!b.throne.S.init) { b.throne.S.init = true; rule.init?.(c); }
+    if (now >= T.check) { T.check = now + 1000; this.retune(z, now); }
     if (c.players.length) rule.tick(c);
   }
   // damage a player deals to a throne boss (combat.js, before HP is reduced); the rule may change or cancel it
   onHit(z, src, tgt, dmg, o, now) {
-    const T = z.throne; if (!T || T.done || !tgt.throne) return dmg; const rule = RULES[tgt.throne.rule]; if (!rule?.onHit || !tgt.throne.S.init) return dmg;
-    const atk = src.ownerId ? z.actors.get(src.ownerId) || src : src; const r = rule.onHit(ctx(this, z, tgt, now, 0), atk, dmg, o || {});
-    return Number.isFinite(r) ? Math.max(0, Math.round(r)) : dmg;
+    const T = z.throne; if (!T || T.done || !tgt.throne) return dmg; const rule = RULES[tgt.throne.rule];
+    let r = dmg; if (rule?.onHit && tgt.throne.S.init) { const atk = src.ownerId ? z.actors.get(src.ownerId) || src : src; r = rule.onHit(ctx(this, z, tgt, now, 0), atk, dmg, o || {}); r = Number.isFinite(r) ? Math.max(0, Math.round(r)) : dmg; }
+    if (r > 0) T.dealt += Math.min(r, tgt.hp); return r;
+  }
+  // safety net for builds the entry estimate missed (endless skill loops, summons, burst items): if the boss would fall far
+  // sooner than the floor's intended fight length, its HP is raised so the fight still lasts at least ~60% of that length
+  retune(z, now) {
+    const T = z.throne, el = now - T.t0; if (el < 8000 || !(T.dealt > 0)) return;
+    const live = T.bosses.filter(b => !b.dead && b.throne); const left = live.reduce((n, b) => n + b.hp, 0); if (!left) return;
+    const ttk = left / (T.dealt / el), want = T.target * 0.6; if (el + ttk >= want) return;
+    const k = Math.min(10, (want - el) / ttk); if (k < 1.05) return;
+    for (const b of live) { b.maxHp = Math.round(b.maxHp * k); b.hp = Math.round(b.hp * k); } T.bossHp = Math.round(T.bossHp * k); T.retuned = (T.retuned || 0) + 1;
+    for (const p of z.players) p.session?.send({ t: 'toast', v: `玉座が挑戦者の力を測り直した（ボスの体力 ×${k.toFixed(1)}）` });
   }
   blocksSkill(a) { const z = a.zone; return !!z?.throne && !z.throne.done && z.areas.some(r => r.throneBlank && Math.hypot(a.x - r.x, a.y - r.y) <= r.r); }
 
@@ -103,8 +119,9 @@ export class Throne {
     if (!first) return this.panel(s, { result: { floor, first: false } });
     Tp.cleared = floor; Tp.best = Math.max(Tp.best, floor); Tp.at[floor] = Date.now();
     const gold = 1500 * floor * floor, xp = 4000 * floor * floor; ch.gold += gold; grantXp(ch, xp, n => this.world.note(s, n));
+    let weapon = null; if (floor === 1 && !ch.progress.throneArm) { const w = DATA.wtWeapons.get(RA_ID)?.[0]; if (w && addItem(ch, { kind: 'weapon', ref: w.id, plus: 0 }, n => this.world.note(s, n)) !== false) { ch.progress.throneArm = true; weapon = w.name; s.send({ t: 'toast', v: `ロボットアーム「${w.name}」を手に入れた！`, cls: 'big' }); } }
     let title = null; if (floor === THRONE.maxFloor && !ch.progress.titles.includes('玉座の覇者')) { title = '玉座の覇者'; ch.progress.titles.push(title); this.world.note(s, { t: 'title', v: title }); }
-    this.persist(s, floor, { gold, xp, title });
+    this.persist(s, floor, { gold, xp, title, weapon });
   }
   // Save right away and confirm; until confirmed the next floor stays closed. Failed saves are retried in the background.
   persist(s, floor, reward, tries = 0) {
@@ -369,3 +386,35 @@ const SUBS = ['gearKing', 'clockExec', 'fakeHero', 'spears', 'blackWhite', 'soun
 const FLOOR_NAME = Object.fromEntries(THRONE_FLOORS.map(f => [f.rule, f.name]));
 function sub(c, k) { return ctx(c.th, c.z, c.b, c.now, c.dt, c.S.subs[k] ||= {}, true); }
 export { RULES, inShape };
+
+// ── boss strength from the challenger. Damage per second the player can deal to this boss: the normal combo plus the
+// slotted skills at their real cooldowns (cooldown reduction and skill levels included, limited by SP unless the build
+// sustains it) with the player's attack, crit, armour penetration, weapon rarity / enhancement (all in the stats).
+// Boss HP = that DPS × the floor's intended fight length × the share of time the boss can actually be hit.
+const UPTIME = { gearKing: 0.4, mirrorTwins: 0.5 };
+export function fightLength(F) { return (50 + F.floor * 7) * 1000; }
+export function playerDps(p, def) {
+  const st = p.stats, sm = st.mods || {}, crit = Math.min(1, st.crit || 0), critMul = 1 + crit * Math.max(0, (st.critDmg || 1.5) - 1);
+  const atk = Math.max(st.atk || 0, st.matk || 0), pen = sm.pen || 0; const hit = m => dmgFormula(atk, m, def, pen) * critMul;
+  const combo = p.wt?.combo || []; const aspd = Math.max(0.2, p.aspdNow?.() || st.aspd || 1);
+  const cm = combo.reduce((n, s) => n + (s.m || 1) * (s.h || 1), 0), ct = combo.reduce((n, s) => n + s.t[0] + s.t[1] + s.t[2], 0) / aspd;
+  const comboDps = ct > 0 ? hit(cm) / (ct / 1000) : 0;
+  const cdr = Math.min(0.7, st.cdr || 0); let skillDps = 0, spRate = 0;
+  for (const id of p.ch?.skills?.slots || []) { const sk = id && DATA.skills.get(id); if (!sk || sk.kind === 'passive') continue;
+    const lv = p.skillLv?.(id) || 1, lvM = 1 + (lv - 1) * 0.06; let m = 0;
+    for (const e of sk.eff || []) { if (e.t === 'hit') m += (e.m || 0) * (e.h || 1) * (e.shape?.n || 1); else if (e.t === 'barrage') m += (e.m || 0) * (e.n || 1); else if (e.t === 'zone' && !e.heal && e.tick > 0) m += (e.m || 0) * e.dur / e.tick;
+      else if (e.t === 'armbeam') m += (e.m || 0) * (e.dur || 2000) / 150; else if (['dash', 'leap', 'counter'].includes(e.t)) m += e.m || 0; }
+    const cd = Math.max(250, (sk.cd || 0) * (1 - cdr) * (1 - (lv - 1) * 0.03), sk.cast || 0); const rate = 1000 / cd; skillDps += hit(m * lvM) * rate; spRate += (sk.cost || 0) * rate; }
+  const spIn = (st.spRegen || 1) + (p.maxSp || 0) / 90; const f = spRate > spIn ? spIn / spRate : 1; /* SP-limited unless the build sustains it */
+  return comboDps + skillDps * f;
+}
+function bossPower(p, F) {
+  const probe = makeBoss(F.base, F.lv, 'NORMAL', 1); const dps = playerDps(p, probe.stats.def || 0);
+  const target = fightLength(F), up = UPTIME[F.rule] ?? 0.7; const base = 1000 * F.floor; /* floor for very weak builds */
+  return { dps: Math.round(dps), target, bossHp: Math.max(base, Math.round(dps * target / 1000 * up)) };
+}
+// one-time reset (2026-12): every character's throne progress and the 玉座の覇者 title, before the robot arm reward
+export function resetThrone(ch) {
+  if ((ch.progress.throneV || 0) >= 2) return;
+  ch.progress.throne = { cleared: 0, best: 0, at: {} }; ch.progress.titles = (ch.progress.titles || []).filter(t => t !== '玉座の覇者'); ch.progress.throneV = 2;
+}
