@@ -5,6 +5,7 @@ import { Input } from './input.js';
 import { UI } from './ui.js';
 import { D, loadCore, loadType, wtOfWeapon } from './data.js';
 import { charSprite, weaponSprite, SKIN, HAIR, OUTFIT, T } from './sprites.js';
+import { createScreen as openCreate } from './charcreate.js';
 import { WEAPON_TYPES, WEAPON_CATEGORIES, WT_BY_ID, STARTER_WEAPON_TYPES } from '/shared/data/weaponTypes.js';
 import { STAT_NAMES } from '/shared/constants.js';
 import { sfx, setVolume, playLayers } from './sfx.js';
@@ -52,25 +53,7 @@ function charSelect(list) {
   if ($('#newc')) $('#newc').onclick = () => createScreen();
   $('#logout').onclick = () => { try { localStorage.removeItem('aef_token'); } catch {} net.stop = true; net.ws?.close(); loginScreen(); };
 }
-function createScreen() {
-  const look = { body: 0, skin: 0, hair: 0, hairColor: 0, outfit: 0 }; let wt = 1, cat = 'sword';
-  const opt = (k, n, label) => `<div class="opt"><label>${label}</label><button data-k="${k}" data-d="-1">◀</button><span id="v_${k}">1</span><button data-k="${k}" data-d="1">▶</button></div>`;
-  screen(`<div class="create card"><h2>キャラクター作成</h2><div class="cgrid"><div class="cleft"><canvas id="prev" width="96" height="120"></canvas>
-    ${opt('body', 3, '体型')}${opt('skin', 5, '肌')}${opt('hair', 6, '髪型')}${opt('hairColor', 10, '髪色')}${opt('outfit', 10, '衣装')}
-    <input id="cname" maxlength="12" placeholder="名前 (2〜12文字)"><button id="cgo" class="primary">冒険を始める</button><button id="cback" class="ghost">戻る</button></div>
-    <div class="cright"><div class="tabs" id="cats">${WEAPON_CATEGORIES.filter(c => c.id !== 'myth').map(c => `<button data-c="${c.id}">${c.name}</button>`).join('')}</div><div id="wlist" class="wlist"></div><div id="wdet" class="wdet"></div>
-    <p class="hint">※ 神話・超常武器系（77〜86）は特別なコンテンツでのみ獲得できます。職業は武器種と独立しており、どの職業でも全武器を装備できます。</p></div></div></div>`);
-  const max = { body: 3, skin: 5, hair: 6, hairColor: 10, outfit: 10 };
-  const draw = () => { const cv = $('#prev'), g = cv.getContext('2d'); g.imageSmoothingEnabled = false; g.clearRect(0, 0, 96, 120); g.save(); g.scale(4, 4); g.drawImage(charSprite(look, 0, Math.floor(performance.now() / 200) % 4), 4, 4); g.translate(15, 18); g.rotate(0.6); g.drawImage(weaponSprite(WT_BY_ID[wt].vis), -2, -12); g.restore(); for (const k in look) $('#v_' + k).textContent = look[k] + 1; };
-  const timer = setInterval(() => { if (!$('#prev')) return clearInterval(timer); draw(); }, 200);
-  for (const b of document.querySelectorAll('.opt button')) b.onclick = () => { const k = b.dataset.k; look[k] = (look[k] + +b.dataset.d + max[k]) % max[k]; draw(); };
-  const showList = () => { const c = WEAPON_CATEGORIES.find(x => x.id === cat); $('#wlist').innerHTML = WEAPON_TYPES.filter(w => w.id >= c.range[0] && w.id <= c.range[1]).map(w => `<button class="wbtn ${w.id === wt ? 'sel' : ''}" data-w="${w.id}">${w.id}. ${w.name}</button>`).join(''); for (const b of document.querySelectorAll('.wbtn')) b.onclick = () => { wt = +b.dataset.w; showList(); showDet(); draw(); }; for (const b of document.querySelectorAll('#cats button')) b.classList.toggle('sel', b.dataset.c === cat); };
-  const showDet = () => { const w = WT_BY_ID[wt]; $('#wdet').innerHTML = `<h3>${w.name}</h3><p>◎ ${w.pros}</p><p>△ ${w.cons}</p><p>得意: ${w.good.map(s => STAT_NAMES[s]).join('・') || 'なし'} / 苦手: ${w.weak.map(s => STAT_NAMES[s]).join('・') || 'なし'}</p><p>コンボ ${(w.alt ? w.combo.length + '+' + w.alt.length : w.combo.length)}段 ・ 回避:${{ roll: 'ローリング', dash: 'ダッシュ', step: 'ステップ', blink: 'ブリンク', slide: 'スライド', hop: 'ホップ' }[w.dodge]} ・ 移動${Math.round(w.move * 100)}%</p>`; };
-  for (const b of document.querySelectorAll('#cats button')) b.onclick = () => { cat = b.dataset.c; showList(); };
-  showList(); showDet(); draw();
-  $('#cgo').onclick = () => net.send({ t: 'create', name: $('#cname').value, wt, look });
-  $('#cback').onclick = () => net.send({ t: 'chars' });
-}
+function createScreen() { openCreate({ $, screen, net }); } // 人間専用キャラクタークリエイト (client/js/charcreate.js)
 
 // ---------- game
 net.on('zone', m => {

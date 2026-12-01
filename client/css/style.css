@@ -95,3 +95,17 @@ ol.stages{padding-left:20px}ol.stages li.cur{color:#ffd070;font-weight:bold}.tag
 .bulk{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:0 0 8px;padding:6px;background:rgba(255,255,255,.04);border-radius:6px}.chk{display:inline-flex;align-items:center;gap:2px;font-size:12px}.artcraft{grid-column:1/-1;margin-top:10px;border-top:1px solid #3a2f5a;padding-top:6px}
 .orgbars{display:flex;height:10px;border-radius:5px;overflow:hidden;background:#222}.orgbar{display:block;height:100%}
 .bad { color: #ff8a80; }
+/* 人間専用キャラクタークリエイト */
+.create.cc { width: min(1180px, 97vw); max-height: 96vh; overflow: auto; } .cc .cgrid { grid-template-columns: 300px 1fr; }
+.cchead h2 { margin: 0; letter-spacing: 2px; } .cchead small { color: var(--dim); letter-spacing: 1px; }
+#pview { width: 280px; height: 358px; border-radius: 8px; align-self: center; background: #1a1430; }
+.cc #prev { width: 48px; height: 60px; margin-left: auto; }
+.ccrow { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; } .ccrow button, .ccrow select { min-height: 36px; }
+.cc .tabs button { min-height: 38px; min-width: 52px; } .cc .tabs button.sel, #zoom button.sel { background: #6a40c0; color: #fff; }
+.cpanel { margin-top: 8px; max-height: 62vh; overflow: auto; padding-right: 4px; }
+.citems { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px; margin-bottom: 10px; }
+.citem { background: #140f22; border-radius: 6px; padding: 8px; } .citem > label { display: block; font-size: 13px; margin-bottom: 4px; color: #d8d0f0; }
+.citem select { flex: 1; min-width: 0; font-size: 15px; } .lr { display: inline-block; background: #3a2a60; border-radius: 4px; padding: 0 5px; margin-right: 4px; font-size: 11px; }
+.sw { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 4px; } .swc { width: 28px; height: 28px; padding: 0; border-radius: 6px; border: 2px solid #0008; } .swc.sel { border-color: #fff; box-shadow: 0 0 0 2px #8a60ff; }
+.adj label { display: flex; align-items: center; gap: 6px; font-size: 12px; } .adj input { flex: 1; }
+@media (max-width: 760px) { .cc .cgrid { grid-template-columns: 1fr; } .cpanel { max-height: none; } }

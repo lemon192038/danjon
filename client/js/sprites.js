@@ -101,10 +101,10 @@ export function renderTileMap(map, palKey) {
 // ---------- characters (16x24 frame), drawn per direction: 0 down,1 up,2 side
 const charCache = new Map();
 export function charSprite(look = {}, dir = 0, frame = 0) {
-  const key = `${look.body}|${look.skin}|${look.hair}|${look.hairColor}|${look.outfit}|${dir}|${frame}`;
+  const key = `${look.body}|${look.skin}|${look.hair}|${look.hairColor}|${look.outfit}|${look.skinC}|${look.hairC}|${look.eyeC}|${look.beardC}|${look.glasses}|${dir}|${frame}`;
   if (charCache.has(key)) return charCache.get(key);
   const c = document.createElement('canvas'); c.width = 16; c.height = 24; const g = c.getContext('2d');
-  const skin = SKIN[look.skin | 0] || SKIN[0], hair = HAIR[look.hairColor | 0] || HAIR[0], [o1, o2] = OUTFIT[look.outfit | 0] || OUTFIT[0];
+  const skin = look.skinC || SKIN[look.skin | 0] || SKIN[0], hair = look.hairC || HAIR[look.hairColor | 0] || HAIR[0], eye = look.eyeC ? shade(look.eyeC, 0.7) : '#1a1a2a', [o1, o2] = OUTFIT[look.outfit | 0] || OUTFIT[0];
   const px = (x, y, w, h, col) => { g.fillStyle = col; g.fillRect(x, y, w, h); };
   const step = [0, 1, 0, -1][frame % 4];
   const big = look.body === 2 ? 1 : 0, slim = look.body === 1 ? 1 : 0;
@@ -118,8 +118,8 @@ export function charSprite(look = {}, dir = 0, frame = 0) {
   px(3 - big, 12 + (dir === 2 ? 0 : step * 0), 1, 5, skin); px(12 + big, 12, 1, 5, skin);
   // head
   px(4, 3, 8, 8, skin); px(4, 10, 8, 1, shade(skin, 0.85));
-  if (dir === 0) { px(6, 6, 1, 2, '#1a1a2a'); px(9, 6, 1, 2, '#1a1a2a'); px(7, 9, 2, 1, shade(skin, 0.7)); }
-  if (dir === 2) { px(9, 6, 1, 2, '#1a1a2a'); px(11, 7, 1, 1, shade(skin, 0.8)); }
+  if (dir === 0) { px(6, 6, 1, 2, eye); px(9, 6, 1, 2, eye); px(7, 9, 2, 1, shade(skin, 0.7)); if (look.beardC) px(5, 9, 6, 2, look.beardC); if (look.glasses) { px(5, 6, 3, 1, '#c8d0e0'); px(8, 6, 3, 1, '#c8d0e0'); } }
+  if (dir === 2) { px(9, 6, 1, 2, eye); px(11, 7, 1, 1, shade(skin, 0.8)); if (look.beardC) px(8, 9, 4, 2, look.beardC); if (look.glasses) px(8, 6, 4, 1, '#c8d0e0'); }
   // hair styles
   const hs = look.hair | 0;
   px(4, 2, 8, 2, hair); px(3, 3, 1, 4, hair); px(12, 3, 1, 4, hair);

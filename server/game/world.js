@@ -41,6 +41,7 @@ import { morphMenu, morphView, bossFactor } from './morph.js';
 import { isChrono as chronoOk, switchStyle as chronoStyle } from './chrono.js';
 import { STORY_NPCS } from '../../shared/data/sagas.js';
 import { REGIONS, LOOT, LAYERS, FACTIONS, PROV, LOOT_CAT } from '../../shared/data/slum.js';
+import { sanitizeLook } from '../../shared/data/appearance.js';
 import { dangerAt, skeleton, SW, SH } from './slumgen.js';
 export const isTown = z => z.kind === 'town' || z.kind === 'interior';
 
@@ -445,7 +446,7 @@ export class World {
     const name = String(m.name || '').trim().slice(0, 12); if (name.length < 2 || /[<>&"']/.test(name)) return s.send({ t: 'err', v: '名前は2〜12文字で入力してください' });
     if (store.nameTaken(name)) return s.send({ t: 'err', v: 'その名前は使用されています' });
     const wt = m.wt | 0; if (!STARTER_WEAPON_TYPES.includes(wt)) return s.send({ t: 'err', v: 'その武器種は初期選択できません' });
-    const L = m.look || {}; const look = { body: (L.body | 0) % 3, skin: (L.skin | 0) % 5, hair: (L.hair | 0) % 6, hairColor: (L.hairColor | 0) % 10, outfit: (L.outfit | 0) % 10 };
+    const look = sanitizeLook(m.look); // 人間キャラクタークリエイト: every item validated, unknown keys dropped
     const ch = newCharacter('c' + uid(), name, wt, look); ch.account = acc.id; acc.chars.push(ch.id); store.saveAccount(acc); store.saveChar(ch);
     s.send({ t: 'chars', list: store.listChars(s.account) });
   }
