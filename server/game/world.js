@@ -159,8 +159,9 @@ export class World {
   saveAll() { for (const s of this.sessions.values()) this.save(s); store.saveWorldState({ npcs: this.npcs.list.map(n => ({ ...n, actorId: null })), econ: this.econ.saveState(), market: this.market.save(), events: this.events.save(), orgs: this.orgs.save() }); }
   enterZone(s, z, pos) {
     const old = s.actor; if (old?.zone?.pvp && z !== old.zone) this.pvp?.leave(s);
-    let hp = 1, sp = 1; if (old) { hp = old.hp / old.maxHp; sp = old.sp / old.maxSp; old.zone.remove(old); if (old.dead) hp = 1; }
+    let hp = 1, sp = 1; const oldNow = old?.zone?.now ?? 0; if (old) { hp = old.hp / old.maxHp; sp = old.sp / old.maxSp; old.zone.remove(old); if (old.dead) hp = 1; }
     const a = new Fighter(s.ch, { kind: 'player', team: 'ally', session: s, look: s.ch.look });
+    if (old) carryOver(old, a, oldNow, z.now); // skill cooldowns and meters continue across floors, rounds and zones
     a.hp = Math.max(1, Math.round(a.maxHp * hp)); a.sp = Math.round(a.maxSp * sp);
     a.onSkillUsed = sk => skillUsed(s.ch, sk.id, n => this.note(s, n));
     const p = pos?.x != null ? pos : z.tileCenter(z.map.start); a.x = p.x; a.y = p.y;
@@ -648,4 +649,14 @@ function resetBlade(ch) { if (ch.progress.bladeReset1) return; ch.progress.blade
   const E = ch.events; if (E?.prog?.ct_bladethrower) { delete E.prog.ct_bladethrower; for (const k of Object.keys(E.rewards || {})) if (k.startsWith('ct_bladethrower:')) delete E.rewards[k]; }
   if (ch.progress.cevPeriod) delete ch.progress.cevPeriod.ct_bladethrower;
   if (had) (ch.progress.notices ||= []).push('投刃士は、基本職「狩人」の熟練2と前提クエスト「一投必中」（ヘイヴンの投げナイフ使いレト）を経て就く職業になりました。いったん職業から外れています'); }
+// Each zone keeps its own clock, so timers are carried as "time left" and re-based on the new zone's clock. Meters: the
+// weapon special gauges (chi, heat, souls, tempo…), the chrono gauge / style / collapse, and the morph resource and form.
+function carryOver(old, a, oldNow, now) {
+  const left = t => (t > oldNow ? now + (t - oldNow) : 0), ago = t => (t ? now - Math.max(0, oldNow - t) : 0);
+  for (const [id, t] of Object.entries(old.cds || {})) if (t > oldNow) a.cds[id] = left(t);
+  for (const k of ['spCd', 'heavyCd', 'dodgeCd']) if (old[k] > oldNow) a[k] = left(old[k]);
+  if (old.gauge) a.gauge = { ...old.gauge };
+  if (old.chrono) { const C = old.chrono; a.chrono = { ...C, hits: new Map(), planted: [], clocks: [], pierceT: null, pierceN: 0, empower: null, collapseUntil: left(C.collapseUntil), lastHit: ago(C.lastHit), lastKill: ago(C.lastKill), resonance: ago(C.resonance) }; }
+  if (old.morph) { const M = old.morph, T = { ...M, hist: [] }; for (const k of Object.keys(T)) if (typeof T[k] === 'number' && /Until$|Cd$|^cd$/.test(k)) T[k] = left(M[k]); else if (typeof T[k] === 'number' && /At$|^last$/.test(k)) T[k] = ago(M[k]); a.morph = T; a.refreshStats(); }
+}
 function migrate(ch) { resetThrone(ch); resetChrono(ch); resetChronoQuest(ch); resetBlade(ch); ch.progress.codex ||= []; ch.progress.quests ||= {}; ch.progress.items ||= {}; ch.progress.npcBond ||= {}; ch.skills.levels ||= {}; }
