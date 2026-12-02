@@ -22,7 +22,7 @@ export const ATK = {
   rock: ['岩槌', S(26, 40, 2.0, [260, 100, 320], { el: 'earth', st: 8 })], spark: ['雷閃', T(90, 10, 1.0, [50, 30, 90], { el: 'thunder', lg: 90 })], ray: ['光条', B(220, 10, 1.1, [140, 60, 200], { el: 'holy' })], umbra: ['闇の顎', A(50, 160, 1.1, [100, 70, 160], { el: 'dark', status: ['curse', 0.3, 2000] })],
   rewind: ['巻き戻し斬', A(44, 160, 0.9, [70, 60, 120], { echo: 600 })], rift: ['空間断裂', B(180, 30, 1.2, [200, 100, 240], { el: 'void' })],
 };
-// body plans the client knows how to draw (see client/js/morphs.js)
+// body plans (server-side form behaviour; the client draws every form as the character with the type's effects, client/js/morphfx.js)
 export const PLANS = ['quad', 'bear', 'cat', 'dragon', 'wyrm', 'insect', 'spider', 'mantis', 'bee', 'griffin', 'bird', 'horse', 'octo', 'squid', 'fish', 'jelly', 'blob', 'titan', 'demon', 'elemental', 'ghost', 'crystal', 'fluid', 'star', 'armament', 'divine', 'dream', 'clock', 'chimera', 'mech', 'mechbeast', 'mechflyer', 'shadow', 'doom'];
 // species: [key, name, el, plan, color, full kit (3 attacks; last = finisher), half kit, mods, extra]
 const sp = (key, name, el, plan, col, full, half, mods = {}, x = {}) => ({ key, name, el, plan, col, full, half, mods, ...x });
