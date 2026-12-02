@@ -63,7 +63,7 @@ export function chronoEff(z, a, e, lvM, ctx, now) { if (!isChrono(a)) return a.s
   const St = STYLES[C.style === 'timelag' ? C.prevStyle : C.style];
   switch (e.c) {
     case 'collapse': if (C.collapseUntil > now) return a.session?.send({ t: 'err', v: '時刻崩壊中は重ねて発動できない' }); /* no re-cast to extend it */
-      if (C.gauge < 100) return a.session?.send({ t: 'err', v: `時刻崩壊ゲージが足りない（${Math.floor(C.gauge)}/100）` }); C.gauge = 0; /* the gauge is spent on activation */ C.collapseUntil = now + 6000; z.collapseUntil = Math.max(z.collapseUntil || 0, C.collapseUntil); z.collapseTeam = a.team; for (const t of z.actorsList()) if (isEnemyUnit(t, z)) { t.action = null; t.vx = t.vy = 0; } C.prevStyle = C.style === 'timelag' ? C.prevStyle : C.style; a.refreshStats(); z.fx({ t: 'collapse', id: a.id, v: 1 }); return;
+      if (C.gauge < 100) return a.session?.send({ t: 'err', v: `時刻崩壊ゲージが足りない（${Math.floor(C.gauge)}/100）` }); C.gauge = 0; /* the gauge is spent on activation */ C.collapseUntil = now + 6000; z.collapseUntil = Math.max(z.collapseUntil || 0, C.collapseUntil); z.collapseTeam = a.team; for (const t of z.actorsList()) if (isEnemyUnit(t, z)) { t.vx = t.vy = 0; } /* attacks in motion stay (frozen); no damage until time resumes */ C.prevStyle = C.style === 'timelag' ? C.prevStyle : C.style; a.refreshStats(); z.fx({ t: 'collapse', id: a.id, v: 1 }); return;
     case 'misdirect': { const dir = Math.atan2((ctx.ty ?? a.y + Math.sin(a.facing)) - a.y, (ctx.tx ?? a.x + Math.cos(a.facing)) - a.x); const n = 5 + (emp ? 3 : 0); useEmp(); const x0 = a.x, y0 = a.y; const D = 7 * M;
       z.push(a, Math.cos(dir) * D, Math.sin(dir) * D); a.invulnUntil = Math.max(a.invulnUntil, now + 200); z.fx({ t: 'mirage', id: a.id, x: Math.round(x0), y: Math.round(y0) });
       const iv = C.style === 'rapid' ? 40 : 80; for (let i = 0; i < n; i++) { const px = x0 + Math.cos(dir) * D * (i + 1) / n, py = y0 + Math.sin(dir) * D * (i + 1) / n;
@@ -93,9 +93,12 @@ export const isEnemyUnit = (x, z) => !x.dead && (z?.pvp ? x.kind === 'player' &&
 export function isTimeFrozen(z, x, now) { return !!x && (x.timeStopUntil > now || (z.collapseUntil > now && isEnemyUnit(x, z))); }
 export function frozen(z, x, now) { return isTimeFrozen(z, x, now); }
 // called every tick for each actor: hold everything while frozen, and push status/ability timers by the frozen time after
-export function freezeHold(z, x, now) { if (isTimeFrozen(z, x, now)) { x.frozenSince ??= now; x.vx = x.vy = 0; x.action = null; return true; }
-  if (x.frozenSince != null) { const d = now - x.frozenSince; x.frozenSince = null; for (const st of Object.values(x.statuses || {})) { st.until += d; if (st.nextDot) st.nextDot += d; } for (const b of x.buffs || []) b.until += d; if (x.atkCd) x.atkCd += d; if (x.nextRegen) x.nextRegen += d; if (x.nextAbility) x.nextAbility += d; }
+// an attack already in motion is kept (its pose stays) and simply resumes when time does; its hits land only then
+export function freezeHold(z, x, now) { if (isTimeFrozen(z, x, now)) { x.frozenSince ??= now; x.vx = x.vy = 0; return true; }
+  if (x.frozenSince != null) { const d = now - x.frozenSince; x.frozenSince = null; shiftAction(x.action, d); for (const st of Object.values(x.statuses || {})) { st.until += d; if (st.nextDot) st.nextDot += d; } for (const b of x.buffs || []) b.until += d; if (x.atkCd) x.atkCd += d; if (x.nextRegen) x.nextRegen += d; if (x.nextAbility) x.nextAbility += d; }
   return false; }
+const ACT_TIME = k => k === 't0' || k === 'until' || k === 'next' || /At$|Until$/.test(k);
+function shiftAction(ac, d) { if (!ac || !d) return; for (const k in ac) if (typeof ac[k] === 'number' && ACT_TIME(k)) ac[k] += d; if (ac.counter?.until) ac.counter.until += d; }
 // knives thrown during a collapse fly for 0.05s, then stop in the air until that collapse ends
 export function knifeHeld(z, p, now) { const C = p.owner?.chrono; if (!C || !(C.collapseUntil > now)) return false; p.born ??= now; return now - p.born >= 50; }
 export function slowedSkip(z, x, now) { return x.timeScaleUntil > now && (Math.floor(now / 50) % 5) >= Math.round((x.timeScale || 0.2) * 5); }

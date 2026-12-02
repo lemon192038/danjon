@@ -106,6 +106,9 @@ export class Renderer {
 
   draw(state, dt) {
     this.time += dt; const now = this.time; const g = this.g, z = this.zone; if (!z) return;
+    // time collapse: enemy telegraphs hold still until it ends (the server holds their hits as well)
+    let collapsing = false; for (const e of state.ents?.values?.() || []) if (e.collapseUntil > now) { collapsing = true; break; }
+    if (collapsing) for (const f of this.fx) if ((f.k === 'tele' && !f.ally) || f.k === 'thimg') f.t0 += dt;
     const me = state.me; const W = this.w, H = this.h;
     // camera
     let cx = me ? me.x - W / 2 : 0, cy = me ? me.y - H / 2 - 8 : 0;
@@ -178,6 +181,8 @@ export class Renderer {
   drawShadow(e, ox, oy) { if (e.svc && this.zone.kind === 'interior') return; const g = this.g; const r = e.d.boss ? 14 : (e.d.r || 6); g.fillStyle = 'rgba(0,0,0,.35)'; g.beginPath(); g.ellipse(Math.round(e.x + ox), Math.round(e.y + oy + 1), r, r * 0.45, 0, 0, TAU); g.fill(); }
   drawEntity(e, ox, oy, now, state) {
     const g = this.g; const d = e.d; if (e.svc && this.zone.kind === 'interior') return; const x = Math.round(e.x + ox), y = Math.round(e.y + oy);
+    // stopped time: an attack in progress keeps its pose (its animation clock does not advance)
+    if (e.flags & 8) { const fd = now - (e.frzT ?? now); if (e.atk) e.atk.t0 += fd; if (e.cast) e.cast.t0 += fd; e.frzT = now; } else e.frzT = null;
     if (x < -40 || y < -40 || x > this.w + 40 || y > this.h + 40) return;
     const dead = e.flags & 1; if (dead && e.dieAt && now - e.dieAt > 900 && d.kind === 'monster') return;
     const air = e.flags & 32 ? -8 : 0; const stealth = e.flags & 256;

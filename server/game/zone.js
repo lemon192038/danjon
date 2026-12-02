@@ -65,7 +65,12 @@ export class Zone {
   }
   // ---------- helpers used by combat code
   fx(o) { this.fxq.push(o); }
-  schedule(at, fn) { this.timers.push({ at, fn }); }
+  // timers remember who set them up (the actor being simulated): a stopped actor's pending hits wait for its time to resume
+  schedule(at, fn) { this.timers.push({ at, fn, owner: this.curActor || null }); }
+  // while an actor's time is stopped (time collapse / time stop), its scheduled hits are pushed back by the stopped time
+  holdFrozenTimers(now, dt) { const a = this.timers.a; if (!a.length) return; let moved = false;
+    for (const t of a) if (t.owner && !t.owner.dead && isTimeFrozen(this, t.owner, now)) { t.at += dt; moved = true; }
+    if (moved) a.sort((p, q) => p.at - q.at); }
   shake(n) { this.fx({ t: 'shake', v: n }); }
   lock(a, ms) { a.action = { type: 'lock', until: this.now + ms, lockMove: true }; }
   actorsList() { return [...this.actors.values()]; }
@@ -191,11 +196,12 @@ export class Zone {
   // ---------- simulation step
   tick(dt) {
     this.now += dt; const now = this.now;
-    while (this.timers.size && this.timers.peek().at <= now) { const t = this.timers.pop(); try { t.fn(); } catch (e) { console.error('timer', e); } }
+    this.holdFrozenTimers(now, dt);
+    while (this.timers.size && this.timers.peek().at <= now) { const t = this.timers.pop(); const prev = this.curActor; this.curActor = t.owner; try { t.fn(); } catch (e) { console.error('timer', e); } finally { this.curActor = prev; } }
     for (const a of this.actors.values()) a.auraMods = null;
     this.tickAreas(now, dt);
     for (const a of this.actors.values()) { if (a.auraMods || a.hadAura) { a.recalcBuffs(); a.hadAura = !!a.auraMods; } }
-    for (const a of this.actors.values()) this.tickActor(a, now, dt);
+    for (const a of this.actors.values()) { this.curActor = a; this.tickActor(a, now, dt); } this.curActor = null;
     this.tickProjs(now, dt);
     if (this.pvp) this.world.pvp?.tick(this, now);
     if (this.kind === 'dungeon') this.tickHazards(now);
@@ -333,6 +339,7 @@ export class Zone {
   tickAreas(now, dt) {
     const keep = [];
     for (const r of this.areas) {
+      if (r.owner && !r.owner.dead && isTimeFrozen(this, r.owner, now)) { r.until += dt; if (r.next) r.next += dt; keep.push(r); continue; } // its owner's time is stopped: the area waits too
       if (r.until <= now || (r.owner.dead && r.owner.kind !== 'monster' && !r.e.trigger)) continue;
       if (r.follow) { if (r.follow.dead) continue; r.x = r.follow.x; r.y = r.follow.y; }
       const e = r.e; let consumed = false;

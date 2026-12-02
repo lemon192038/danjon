@@ -3,6 +3,7 @@
 // the floor record is saved to the store right away and the next floor opens only after the save is confirmed.
 // Extending: add a floor to shared/data/throne.js and a RULES[<rule>] entry here ({ init?(c), tick(c) }).
 import { THRONE, THRONE_FLOORS, THRONE_TYPES } from '../../shared/data/throne.js';
+import { isTimeFrozen } from './chrono.js';
 import { Zone } from './zone.js';
 import { makeBoss } from './monsters.js';
 import { applyStatus } from './combat.js';
@@ -157,7 +158,7 @@ function ctx(th, z, b, now, dt, S = b.throne.S, short = false) {
   const c = { th, z, b, S, F, B, now, dt, players, T, short,
     pct: k => p => Math.round(p.maxHp * k * (1 + (F.floor - 1) * 0.06) * D.dmg), // damage as a share of the target's max HP, scaled to the challenger
     gap: ms => ms / D.rate, n: x => Math.max(1, Math.round(x * D.cnt)), frame: D.frame, D,
-    hurt(p, n, fixed) { if (!p || p.dead || T.done || p.invulnUntil > z.now) return; n = Math.max(1, Math.round(typeof n === 'function' ? n(p) : n)); if (!fixed) { n = Math.round(n * (1 - Math.min(0.6, (p.stats.dr || 0) + (p.buffMods?.dr || 0)))); if (p.shield && p.shield.until > z.now && p.shield.amt > 0) { const ab = Math.min(p.shield.amt, n); p.shield.amt -= ab; n -= ab; if (n <= 0) return; }
+    hurt(p, n, fixed) { if (!p || p.dead || T.done || p.invulnUntil > z.now || isTimeFrozen(z, b, z.now)) return; /* time collapse: the boss deals nothing while stopped */ n = Math.max(1, Math.round(typeof n === 'function' ? n(p) : n)); if (!fixed) { n = Math.round(n * (1 - Math.min(0.6, (p.stats.dr || 0) + (p.buffMods?.dr || 0)))); if (p.shield && p.shield.until > z.now && p.shield.amt > 0) { const ab = Math.min(p.shield.amt, n); p.shield.amt -= ab; n -= ab; if (n <= 0) return; }
       if (p.thT !== z.now) { p.thT = z.now; p.thSum = 0; } n = Math.min(n, Math.round(p.maxHp * 0.45) - p.thSum); if (n <= 0) return; p.thSum += n; } /* no one-shots: at most 45% of max HP per moment, however many attacks overlap */ p.hp -= n; z.fx({ t: 'dmg', x: Math.round(p.x), y: Math.round(p.y - 10), v: n, c: 0, e: 'phys', a: 1 }); if (p.hp <= 0) { p.hp = 0; z.kill(p, b, z.now); } },
     // telegraph a shape, resolve after `d` ms against everyone still inside (dodging = invulnerable = safe)
     tele(sh, d, dmg, e = 'phys', then) { z.fx({ t: 'tele', ...sh, d, e }); z.schedule(z.now + d, () => { if (T.done) return; for (const p of [...z.players]) if (!p.dead && inShape(sh, p.x, p.y)) { c.hurt(p, dmg); then?.(p); } }); },

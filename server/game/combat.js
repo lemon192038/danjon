@@ -48,6 +48,7 @@ export function applyStatus(zone, src, tgt, [st, chance, dur], now) {
 export function dealDamage(zone, src, tgt, o, now) {
   if (!tgt || tgt.dead || tgt.team === src.team) return 0;
   if (isTimeFrozen(zone, tgt, now)) return 0; // stopped time: nothing reaches it until time resumes
+  if (isTimeFrozen(zone, src, now)) return 0; // an attacker whose time is stopped deals nothing (its pending hits wait until time resumes)
   if (zone.dungeon?.underwater && o.m && UW_EL[o.el || src.weaponEl]) o = { ...o, m: o.m * UW_EL[o.el || src.weaponEl] }; // underwater: fire fizzles, water/thunder conduct
   if (tgt.invulnUntil > now || tgt.timeStopImmune) { zone.fx({ t: 'miss', x: tgt.x, y: tgt.y }); return 0; }
   const ang = o.ang ?? Math.atan2(tgt.y - src.y, tgt.x - src.x);
