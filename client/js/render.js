@@ -7,7 +7,8 @@ import { vfxProfile, motifParticles, drawMotifParticle } from './vfx.js';
 import { drawMagicCircle } from './circles.js';
 import { identWeapon, drawWielder, drawBody, isBody } from './identity.js';
 import { MOTION, motionAngle, motionExt } from './motion.js';
-import { morphOf, drawFull, drawPartial, transitionAlpha } from './morphs.js';
+import { morphOf, transitionAlpha } from './morphs.js';
+import { drawMorphLayer, tintedSprite, morphPalette } from './morphfx.js';
 
 const TAU = Math.PI * 2;
 const ec = e => ELEMENT_COLORS[e] || '#fff';
@@ -187,15 +188,19 @@ export class Renderer {
         if (MP?.trail && atkOn) for (let k = 1; k <= MP.trail; k++) { g.save(); g.globalAlpha *= 0.28 / k; g.translate(flip ? -3 : 3, -9); g.rotate(this.weaponAngle(e, now - k * 28, wt)); g.drawImage(wsp, -2 + this.weaponExt(e, now - k * 28), -12); g.restore(); }
         g.save(); g.translate(flip ? -3 : 3, -9); g.rotate(ang); const ext = this.weaponExt(e, now); if (MP?.glow && atkOn) { g.shadowColor = MP.glow; g.shadowBlur = 8; } g.drawImage(wsp, -2 + ext, -12); if (MP?.ghost && atkOn) { g.globalAlpha *= 0.3; g.drawImage(wsp, 2 + ext, -15); } g.restore(); };
       const MM = morphOf(d, e.flags); if (MM && e.mSt !== MM.st) { if (e.mSt != null) { e.mTrans = { from: e.mSt, to: MM.st, t0: now }; for (let k = 0; k < 26; k++) this.part(x, y - 10, k % 2 ? MM.sp.col : '#ffffff', 70, 550, true); } e.mSt = MM.st; }
-      const TR = MM && transitionAlpha(e, now); const fullA = MM ? (MM.st === 3 ? (TR && TR.from !== 3 ? TR.p : 1) : (TR && TR.from === 3 ? 1 - TR.p : 0)) : 0; const humanA = 1 - fullA;
-      if (fullA > 0) { g.save(); g.globalAlpha *= fullA; if (Math.cos(e.facing) < 0) g.scale(-1, 1); const sc = TR ? 0.55 + 0.45 * (TR.to === 3 ? TR.p : 1 - TR.p) : 1; g.scale(sc, sc); if (e.dodgeAt && now - e.dodgeAt < 250) g.scale(1.25, 0.8); if (e.flags & 16) g.translate(-3, 0);
-        drawFull(g, MM, e, now, d.fac); if (flash) { g.globalCompositeOperation = 'source-atop'; g.fillStyle = 'rgba(255,255,255,.7)'; g.fillRect(-30, -50, 60, 55); } g.restore(); }
+      // transformation look: themed effects behind and over the character (the character itself always stays visible)
+      const TR = MM && transitionAlpha(e, now); const humanA = 1;
+      const mLayer = layer => { if (!MM) return; g.save(); if (flip) g.scale(-1, 1); const a0 = g.globalAlpha;
+        if (TR) { if (TR.to >= 1) { g.globalAlpha = a0 * TR.p; drawMorphLayer(g, layer, MM, TR.to, e, now, 0.55 + 0.45 * TR.p); } if (TR.from >= 1) { g.globalAlpha = a0 * (1 - TR.p); drawMorphLayer(g, layer, MM, TR.from, e, now, 1 + 0.25 * TR.p); } }
+        else if (MM.st >= 1) drawMorphLayer(g, layer, MM, MM.st, e, now); g.restore(); };
+      mLayer('back');
       const ga0 = g.globalAlpha; if (humanA > 0.01) { g.globalAlpha *= humanA;
       if (dir === 1) drawW();
       g.save(); if (flip) g.scale(-1, 1); if (e.dodgeAt && now - e.dodgeAt < 250) { g.rotate((now - e.dodgeAt) / 250 * TAU * (flip ? -1 : 1) * 0.5); }
-      g.drawImage(spr, -8, -22); if (MM && MM.st >= 1 && MM.st <= 2) drawPartial(g, MM, MM.st); if (d.mask && dir !== 1) { g.fillStyle = '#efe8d8'; g.fillRect(-5, -18, 10, 4); g.fillStyle = '#1a1a1a'; g.fillRect(-3, -17, 2, 1); g.fillRect(1, -17, 2, 1); } if (flash) { g.globalCompositeOperation = 'source-atop'; g.fillStyle = 'rgba(255,255,255,.8)'; g.fillRect(-8, -22, 16, 24); } g.restore();
+      g.drawImage(MM && MM.st === 3 ? tintedSprite(spr, morphPalette(MM.T.theme)[0], 0.28) : spr, -8, -22); if (d.mask && dir !== 1) { g.fillStyle = '#efe8d8'; g.fillRect(-5, -18, 10, 4); g.fillStyle = '#1a1a1a'; g.fillRect(-3, -17, 2, 1); g.fillRect(1, -17, 2, 1); } if (flash) { g.globalCompositeOperation = 'source-atop'; g.fillStyle = 'rgba(255,255,255,.8)'; g.fillRect(-8, -22, 16, 24); } g.restore();
       if (dir !== 1) drawW();
       if (d.wl) drawWielder(g, d.wl, e.flags, now);
+      mLayer('front');
       if (e.flags & 4) { g.strokeStyle = 'rgba(140,200,255,.8)'; g.beginPath(); g.arc(Math.cos(e.facing) * 6, Math.sin(e.facing) * 6 - 8, 9, e.facing - 1, e.facing + 1); g.stroke(); }
       if (e.flags & 2048 || (e.stanceAt && now - e.stanceAt < 500)) { g.strokeStyle = `rgba(255,255,200,${0.5 + Math.sin(now / 50) * 0.3})`; g.beginPath(); g.arc(0, -10, 12, 0, TAU); g.stroke(); }
       if (e.cast && now - e.cast.t0 < e.cast.dur) { const pv = e.cast.pv, p = (now - e.cast.t0) / e.cast.dur; g.globalAlpha = 0.6 * (1 - p); g.strokeStyle = pv.c1; g.beginPath(); g.arc(0, -10, 8 + p * 8, 0, TAU); g.stroke(); g.globalAlpha = 1; g.fillStyle = pv.c2; for (let i = 0; i < 3; i++) { const an = now / 90 + i * 2.1; g.fillRect(Math.cos(an) * 9, -10 + Math.sin(an) * 5 - p * 8, 1, 1); } }
